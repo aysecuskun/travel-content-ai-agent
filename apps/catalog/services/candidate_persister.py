@@ -1,19 +1,19 @@
 
+import json
+
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.utils import timezone
-
-import json
 
 from apps.catalog.models import (
     CatalogItem,
     DiscoveryCandidateReview,
     DiscoveryEvidence,
     DiscoveryRun,
+    DiscoverySourceResult,
 )
 from apps.catalog.services.candidate_validator import DiscoveryCandidate
 from apps.catalog.services.duplicate_matcher import find_duplicate_match
@@ -31,6 +31,7 @@ class CandidatePersistenceResult:
 
 
 ALLOWED_EVIDENCE_FIELDS = {
+    "source_result_id",
     "source_type",
     "source_name",
     "source_url",
@@ -74,11 +75,49 @@ def prepare_evidence(evidence_data):
     if not prepared_data.get("source_name"):
         raise ValueError("Kaynak adı boş bırakılamaz.")
 
+    source_result_id = prepared_data.get("source_result_id")
+
+    if source_result_id is not None:
+        if (
+            isinstance(source_result_id, bool)
+            or not isinstance(source_result_id, int)
+            or source_result_id <= 0
+        ):
+            raise ValueError("Geçersiz araştırma kaynağı kimliği.")
+
     prepared_data["observed_data"] = make_json_safe(
         prepared_data.get("observed_data", {})
     )
 
     return prepared_data
+
+
+def validate_evidence_sources(discovery_run, evidences):
+    """Kanıtların aynı keşif çalışmasına ait kaynakları kullandığını doğrular."""
+
+    source_ids = {
+        evidence["source_result_id"]
+        for evidence in evidences
+        if evidence.get("source_result_id") is not None
+    }
+
+    if not source_ids:
+        return
+
+    valid_ids = set(
+        DiscoverySourceResult.objects.filter(
+            pk__in=source_ids,
+            discovery_run=discovery_run,
+        ).values_list("pk", flat=True)
+    )
+
+    invalid_ids = source_ids - valid_ids
+
+    if invalid_ids:
+        raise ValueError(
+            "Kanıtlarda bu keşif çalışmasına ait olmayan kaynaklar var: "
+            f"{invalid_ids}"
+        )
 
 
 def save_evidence(discovery_run, catalog_item, evidences):
@@ -148,6 +187,11 @@ def persist_candidate(
         prepare_evidence(evidence)
         for evidence in evidences
     ]
+
+    validate_evidence_sources(
+        discovery_run,
+        prepared_evidences,
+    )
 
     catalog_items = CatalogItem.objects.select_for_update().filter(
         item_type=candidate.item_type,

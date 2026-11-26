@@ -466,6 +466,15 @@ class DiscoveryEvidence(models.Model):
         verbose_name="Katalog kaydı",
     )
 
+    source_result = models.ForeignKey(
+        "DiscoverySourceResult",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="evidences",
+        verbose_name="Ham araştırma kaynağı",
+    )
+
     source_type = models.CharField(
         max_length=30,
         choices=SourceType.choices,
@@ -571,6 +580,11 @@ class DiscoveryEvidence(models.Model):
     def __str__(self):
         return f"{self.catalog_item.name} - {self.source_name}"
 
+
+# ============================================================
+# 4. DISCOVERY CANDIDATE REVIEW
+# ============================================================
+
 class DiscoveryCandidateReview(models.Model):
     """Olası mükerrer adayların yönetici inceleme kayıtları."""
 
@@ -650,3 +664,290 @@ class DiscoveryCandidateReview(models.Model):
             f"{self.candidate_snapshot.get('name', 'İsimsiz aday')} "
             f"- {self.get_status_display()}"
         )
+
+
+# ============================================================
+# 5. DISCOVERY SOURCE RESULT
+# ============================================================
+
+class DiscoverySourceResult(models.Model):
+    """
+    Arama sağlayıcılarından toplanan ham web kaynakları
+    ve bu kaynakların değerlendirme sonuçları.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Analiz bekliyor"
+        PROCESSED = "processed", "Analiz edildi"
+        REJECTED = "rejected", "Uygun bulunmadı"
+        FAILED = "failed", "İşlem başarısız"
+
+    class SourceType(models.TextChoices):
+        OFFICIAL = "official", "Resmî kaynak"
+        GOVERNMENT = "government", "Kamu kurumu"
+        ACADEMIC = "academic", "Akademik kaynak"
+        ENCYCLOPEDIA = "encyclopedia", "Ansiklopedi"
+        NEWS = "news", "Haber kaynağı"
+        COMMERCIAL = "commercial", "Ticari platform"
+        USER_GENERATED = "user_generated", "Kullanıcı içeriği"
+        OTHER = "other", "Diğer"
+
+    discovery_run = models.ForeignKey(
+        DiscoveryRun,
+        on_delete=models.PROTECT,
+        related_name="source_results",
+        verbose_name="Keşif çalışması",
+    )
+
+    provider = models.CharField(
+        max_length=50,
+        default="tavily",
+        verbose_name="Arama sağlayıcısı",
+    )
+
+    search_query = models.CharField(
+        max_length=500,
+        verbose_name="Arama sorgusu",
+    )
+
+    source_url = models.URLField(
+        max_length=1000,
+        verbose_name="Kaynak bağlantısı",
+    )
+
+    source_title = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name="Kaynak başlığı",
+    )
+
+    content = models.TextField(
+        blank=True,
+        verbose_name="Toplanan içerik",
+        help_text="Arama sağlayıcısının döndürdüğü metin veya özet.",
+    )
+
+    provider_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=5,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(0),
+            MaxValueValidator(1),
+        ],
+        verbose_name="Sağlayıcı sonuç puanı",
+    )
+
+    # Kaynak değerlendirme alanları
+
+    source_type = models.CharField(
+        max_length=30,
+        choices=SourceType.choices,
+        default=SourceType.OTHER,
+        verbose_name="Kaynak türü",
+    )
+
+    relevance_score = models.DecimalField(
+        max_digits=4,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(0),
+            MaxValueValidator(1),
+        ],
+        verbose_name="Alaka puanı",
+    )
+
+    reliability_score = models.DecimalField(
+        max_digits=4,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(0),
+            MaxValueValidator(1),
+        ],
+        verbose_name="Güvenilirlik puanı",
+    )
+
+    evaluation_details = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="Değerlendirme ayrıntıları",
+    )
+
+    raw_data = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="Ham API yanıtı",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        verbose_name="Analiz durumu",
+    )
+
+    processing_note = models.TextField(
+        blank=True,
+        verbose_name="İşlem notu",
+    )
+
+    collected_at = models.DateTimeField(
+        verbose_name="Toplanma zamanı",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Veritabanına kayıt zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Araştırma kaynak sonucu"
+        verbose_name_plural = "Araştırma kaynak sonuçları"
+        ordering = ["-collected_at"]
+        indexes = [
+            models.Index(fields=["discovery_run", "status"]),
+            models.Index(fields=["provider"]),
+            models.Index(fields=["source_type"]),
+        ]
+
+    def __str__(self):
+        return f"{self.provider} - {self.source_title or self.source_url}"
+
+
+# ============================================================
+# 6. CONTENT DRAFT
+# ============================================================
+
+class ContentDraft(models.Model):
+    """
+    AI tarafından üretilen destinasyon/yemek/aktivite içerik taslağı.
+    Her üretim ayrı bir sürüm olarak saklanır.
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Taslak"
+        PENDING_REVIEW = "pending_review", "İnceleme bekliyor"
+        APPROVED = "approved", "Onaylandı"
+        REJECTED = "rejected", "Reddedildi"
+        NEEDS_REVISION = "needs_revision", "Düzeltme gerekiyor"
+
+    discovery_run = models.ForeignKey(
+        DiscoveryRun,
+        on_delete=models.PROTECT,
+        related_name="content_drafts",
+        verbose_name="Keşif çalışması",
+    )
+
+    catalog_item = models.ForeignKey(
+        CatalogItem,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="content_drafts",
+        verbose_name="Katalog kaydı",
+        help_text="İçerik üretimi sırasında henüz katalog kaydı olmayabilir.",
+    )
+
+    version = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        verbose_name="İçerik sürümü",
+    )
+
+    story = models.TextField(
+        blank=True,
+        verbose_name="Destinasyon hikâyesi",
+    )
+
+    legends = models.TextField(
+        blank=True,
+        verbose_name="Efsaneler ve anlatılar",
+    )
+
+    why_visit = models.TextField(
+        blank=True,
+        verbose_name="Neden ziyaret edilmeli?",
+    )
+
+    visitor_tips = models.TextField(
+        blank=True,
+        verbose_name="Ziyaretçi ipuçları",
+    )
+
+    source_references = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="İçerik kaynakları ve kanıtları",
+        help_text=(
+            "Her içerik bölümünü destekleyen kaynak ID'leri, "
+            "URL'ler ve ilgili alıntılar."
+        ),
+    )
+
+    generation_model = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Üretimde kullanılan model",
+    )
+
+    prompt_version = models.CharField(
+        max_length=30,
+        blank=True,
+        verbose_name="Prompt sürümü",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.DRAFT,
+        verbose_name="İçerik durumu",
+    )
+
+    review_note = models.TextField(
+        blank=True,
+        verbose_name="Yönetici inceleme notu",
+    )
+
+    reviewed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="İnceleme zamanı",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Oluşturulma zamanı",
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Güncellenme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "İçerik taslağı"
+        verbose_name_plural = "İçerik taslakları"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["discovery_run", "version"],
+                name="unique_content_draft_run_version",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status"]),
+            models.Index(fields=["discovery_run", "status"]),
+        ]
+
+    def __str__(self):
+        subject = (
+            self.catalog_item.name
+            if self.catalog_item
+            else self.discovery_run.name
+        )
+        return f"{subject} - İçerik v{self.version}"

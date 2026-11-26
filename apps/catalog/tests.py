@@ -1,12 +1,17 @@
 
+import json
 from decimal import Decimal
+from unittest.mock import Mock
 
 from django.test import TestCase, SimpleTestCase
+from django.utils import timezone
 from pydantic import ValidationError
 
 from apps.catalog.models import (
     CatalogItem,
+    ContentDraft,
     DiscoveryRun,
+    DiscoverySourceResult,
     DiscoveryEvidence,
     DiscoveryCandidateReview,
 )
@@ -18,6 +23,10 @@ from apps.catalog.services.duplicate_matcher import (
 )
 from apps.catalog.services.discovery_runner import (
     process_discovery_candidates,
+)
+from apps.catalog.services.content_generator import (
+    ContentGenerationError,
+    generate_content_draft,
 )
 
 
@@ -581,3 +590,260 @@ class DiscoveryRunnerTests(TestCase):
             DiscoveryRun.Status.COMPLETED,
         )
         self.assertTrue(self.discovery_run.summary)
+
+
+class ContentGeneratorTests(TestCase):
+
+    SOURCE_QUOTE_1 = (
+        "Galata Kulesi, İstanbul'un tarihî siluetinin "
+        "önemli yapılarından biridir."
+    )
+
+    SOURCE_QUOTE_2 = (
+        "Kule, geçmişte farklı dönemlerde çeşitli "
+        "amaçlarla kullanılmıştır."
+    )
+
+    def setUp(self):
+        self.discovery_run = DiscoveryRun.objects.create(
+            name="Galata Kulesi",
+            item_type=DiscoveryRun.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+            discovery_goal="Galata Kulesi hakkında güvenilir içerik üretimi",
+        )
+
+        self.source_1 = self.create_source(
+            source_title="T.C. Kültür ve Turizm Bakanlığı",
+            source_url="https://galatakulesi.gov.tr",
+            content=(
+                self.SOURCE_QUOTE_1
+                + " Kule, tarihî kent dokusunun önemli parçalarındandır."
+            ),
+        )
+
+        self.source_2 = self.create_source(
+            source_title="Kültür Portalı",
+            source_url="https://www.kulturportali.gov.tr/galata",
+            content=(
+                self.SOURCE_QUOTE_2
+                + " Yapının tarihî geçmişi farklı dönemlere uzanmaktadır."
+            ),
+        )
+
+        self.pinterest_source = self.create_source(
+            source_title="Pinterest Galata Kulesi",
+            source_url="https://www.pinterest.com/example",
+            content="Galata Kulesi fotoğrafları ve gezi paylaşımları.",
+            source_type="user_generated",
+            reliability_score=Decimal("0.300"),
+        )
+
+        self.yelp_source = self.create_source(
+            source_title="Yelp Richmond İstanbul",
+            source_url="https://www.yelp.com/example",
+            content="Otel ve işletme bilgileri.",
+            source_type="commercial",
+            reliability_score=Decimal("0.550"),
+        )
+
+    def create_source(
+        self,
+        source_title,
+        source_url,
+        content,
+        source_type="government",
+        relevance_score=Decimal("1.000"),
+        reliability_score=Decimal("0.950"),
+        status="processed",
+    ):
+        return DiscoverySourceResult.objects.create(
+            discovery_run=self.discovery_run,
+            provider="tavily",
+            search_query="Galata Kulesi",
+            source_url=source_url,
+            source_title=source_title,
+            content=content,
+            provider_score=Decimal("0.900"),
+            source_type=source_type,
+            relevance_score=relevance_score,
+            reliability_score=reliability_score,
+            status=status,
+            collected_at=timezone.now(),
+        )
+
+    def create_valid_response(self):
+        sections = {}
+
+        for field in (
+            "story",
+            "legends",
+            "why_visit",
+            "visitor_tips",
+        ):
+            sections[field] = {
+                "text": (
+                    "Galata Kulesi hakkında kaynaklarla desteklenen "
+                    "bilgilendirici bir içerik bölümüdür. "
+                    "Bu metin test amacıyla hazırlanmıştır."
+                ),
+                "citations": [
+                    {
+                        "source_result_id": self.source_1.pk,
+                        "quote": self.SOURCE_QUOTE_1,
+                    },
+                    {
+                        "source_result_id": self.source_2.pk,
+                        "quote": self.SOURCE_QUOTE_2,
+                    },
+                ],
+            }
+
+        return json.dumps(sections, ensure_ascii=False)
+
+    def create_llm_client(self, response=None):
+        client = Mock()
+        client.model = "test-model"
+        client.generate_json.return_value = (
+            response if response is not None else self.create_valid_response()
+        )
+        return client
+
+    def test_generates_content_draft_successfully(self):
+        llm_client = self.create_llm_client()
+
+        result = generate_content_draft(
+            self.discovery_run,
+            llm_client=llm_client,
+        )
+
+        self.assertIsNotNone(result.draft)
+        self.assertEqual(ContentDraft.objects.count(), 1)
+
+        self.assertEqual(result.draft.version, 1)
+        self.assertEqual(result.draft.status, "pending_review")
+        self.assertEqual(result.draft.generation_model, "test-model")
+
+        self.assertTrue(result.draft.story)
+        self.assertTrue(result.draft.legends)
+        self.assertTrue(result.draft.why_visit)
+        self.assertTrue(result.draft.visitor_tips)
+
+        self.assertEqual(
+            set(result.used_source_ids),
+            {self.source_1.pk, self.source_2.pk},
+        )
+
+        self.assertEqual(result.skipped_source_count, 2)
+
+        llm_client.generate_json.assert_called_once()
+
+    def test_ineligible_sources_are_not_sent_to_model(self):
+        llm_client = self.create_llm_client()
+
+        result = generate_content_draft(
+            self.discovery_run,
+            llm_client=llm_client,
+        )
+
+        _, user_prompt = llm_client.generate_json.call_args.args
+
+        self.assertIn(self.source_1.source_url, user_prompt)
+        self.assertIn(self.source_2.source_url, user_prompt)
+
+        self.assertNotIn(self.pinterest_source.source_url, user_prompt)
+        self.assertNotIn(self.yelp_source.source_url, user_prompt)
+
+        self.assertEqual(result.skipped_source_count, 2)
+
+    def test_rejects_quote_not_found_in_source(self):
+        response = json.loads(self.create_valid_response())
+
+        response["story"]["citations"][0]["quote"] = (
+            "Bu ifade kaynak metninde kesinlikle bulunmayan "
+            "uydurulmuş bir alıntıdır."
+        )
+
+        llm_client = self.create_llm_client(
+            json.dumps(response, ensure_ascii=False)
+        )
+
+        with self.assertRaises(ContentGenerationError):
+            generate_content_draft(
+                self.discovery_run,
+                llm_client=llm_client,
+            )
+
+        self.assertEqual(ContentDraft.objects.count(), 0)
+
+    def test_rejects_invalid_json_response(self):
+        llm_client = self.create_llm_client(
+            "Bu yanıt geçerli JSON değil."
+        )
+
+        with self.assertRaises(ContentGenerationError):
+            generate_content_draft(
+                self.discovery_run,
+                llm_client=llm_client,
+            )
+
+        self.assertEqual(ContentDraft.objects.count(), 0)
+
+    def test_rejects_unknown_source_id(self):
+        response = json.loads(self.create_valid_response())
+
+        response["story"]["citations"][0]["source_result_id"] = 999999
+
+        llm_client = self.create_llm_client(
+            json.dumps(response, ensure_ascii=False)
+        )
+
+        with self.assertRaises(ContentGenerationError):
+            generate_content_draft(
+                self.discovery_run,
+                llm_client=llm_client,
+            )
+
+        self.assertEqual(ContentDraft.objects.count(), 0)
+
+    def test_requires_at_least_two_eligible_sources(self):
+        self.source_2.delete()
+
+        llm_client = self.create_llm_client()
+
+        with self.assertRaises(ContentGenerationError):
+            generate_content_draft(
+                self.discovery_run,
+                llm_client=llm_client,
+            )
+
+        llm_client.generate_json.assert_not_called()
+        self.assertEqual(ContentDraft.objects.count(), 0)
+
+    def test_creates_new_version_without_deleting_previous_draft(self):
+        first_client = self.create_llm_client()
+
+        first_result = generate_content_draft(
+            self.discovery_run,
+            llm_client=first_client,
+        )
+
+        second_client = self.create_llm_client()
+
+        second_result = generate_content_draft(
+            self.discovery_run,
+            llm_client=second_client,
+        )
+
+        self.assertEqual(ContentDraft.objects.count(), 2)
+
+        self.assertEqual(first_result.draft.version, 1)
+        self.assertEqual(second_result.draft.version, 2)
+
+        self.assertTrue(
+            ContentDraft.objects.filter(
+                pk=first_result.draft.pk,
+            ).exists()
+        )
+
+        self.assertEqual(second_result.draft.status, "pending_review")

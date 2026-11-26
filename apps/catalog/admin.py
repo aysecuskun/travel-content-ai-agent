@@ -1,7 +1,14 @@
-from apps.catalog.models import DiscoveryCandidateReview
+
 from django.contrib import admin
 
-from .models import DiscoveryRun, CatalogItem, DiscoveryEvidence
+from .models import (
+    DiscoveryRun,
+    CatalogItem,
+    DiscoveryEvidence,
+    DiscoveryCandidateReview,
+    DiscoverySourceResult,
+    ContentDraft,
+)
 
 
 @admin.register(DiscoveryRun)
@@ -287,3 +294,154 @@ class DiscoveryCandidateReviewAdmin(admin.ModelAdmin):
             },
         ),
     )
+
+
+@admin.register(DiscoverySourceResult)
+class DiscoverySourceResultAdmin(admin.ModelAdmin):
+    list_display = (
+        "source_title",
+        "provider",
+        "source_type",
+        "relevance_score",
+        "reliability_score",
+        "status",
+        "collected_at",
+    )
+
+    list_filter = (
+        "provider",
+        "source_type",
+        "status",
+    )
+
+    search_fields = (
+        "source_title",
+        "source_url",
+        "search_query",
+        "content",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "collected_at",
+        "raw_data",
+    )
+
+    list_select_related = ("discovery_run",)
+    ordering = ("-collected_at",)
+    list_per_page = 25
+
+    fieldsets = (
+        ("Keşif ve Kaynak Bilgileri", {
+            "fields": (
+                "discovery_run",
+                "provider",
+                "search_query",
+                "source_title",
+                "source_url",
+                "content",
+                "provider_score",
+            )
+        }),
+        ("Kaynak Değerlendirmesi", {
+            "fields": (
+                "source_type",
+                "relevance_score",
+                "reliability_score",
+                "evaluation_details",
+                "status",
+                "processing_note",
+            )
+        }),
+        ("Ham Veri ve Sistem Bilgileri", {
+            "fields": (
+                "raw_data",
+                "collected_at",
+                "created_at",
+            ),
+            "classes": ("collapse",),
+        }),
+    )
+
+
+@admin.register(ContentDraft)
+class ContentDraftAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "get_subject",
+        "version",
+        "status",
+        "generation_model",
+        "created_at",
+    )
+
+    list_filter = (
+        "status",
+        "discovery_run",
+    )
+
+    search_fields = (
+        "story",
+        "legends",
+        "why_visit",
+        "visitor_tips",
+        "discovery_run__name",
+        "catalog_item__name",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )
+
+    list_select_related = (
+        "discovery_run",
+        "catalog_item",
+    )
+
+    ordering = ("-created_at",)
+    list_per_page = 25
+
+    fieldsets = (
+        ("İçerik İlişkileri", {
+            "fields": (
+                "discovery_run",
+                "catalog_item",
+                "version",
+                "status",
+            )
+        }),
+        ("Üretilen İçerikler", {
+            "fields": (
+                "story",
+                "legends",
+                "why_visit",
+                "visitor_tips",
+            )
+        }),
+        ("Kaynak ve Üretim Bilgileri", {
+            "fields": (
+                "source_references",
+                "generation_model",
+                "prompt_version",
+            )
+        }),
+        ("Yönetici İncelemesi", {
+            "fields": (
+                "review_note",
+                "reviewed_at",
+            )
+        }),
+        ("Sistem Bilgileri", {
+            "fields": (
+                "created_at",
+                "updated_at",
+            )
+        }),
+    )
+
+    @admin.display(description="İçerik konusu")
+    def get_subject(self, obj):
+        if obj.catalog_item:
+            return obj.catalog_item.name
+        return obj.discovery_run.name

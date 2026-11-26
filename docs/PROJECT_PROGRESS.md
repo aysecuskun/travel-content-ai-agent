@@ -1,191 +1,73 @@
 # Travel Content AI Agent – Project Progress
 
+**Doküman sürümü:** 0.2  
+**Son güncelleme:** 26.11.2026  
+**Proje:** Travel Content AI Agent  
+**Hedef entegrasyon:** Seyahat Ajandası (Django)
+
+---
+
 ## 1. Project Overview
 
-**Project:** Travel Content AI Agent  
-**Purpose:** Build an AI-powered multi-agent system that researches travel destinations, generates engaging content, discovers suitable images, evaluates image licenses, and validates output quality.
+### Purpose
 
-**Initial Pilot:** Galata Tower, Istanbul, Türkiye  
-**Initial Language:** Turkish (tr)  
-**Initial Output:** JSON  
-**Target Integration:** Seyahat Ajandası (Django)
+Seyahat destinasyonlarını araştıran, güvenilir kaynaklardan kanıt toplayan, içerik ve görsel üreten, görsel lisanslarını değerlendiren ve çıktı kalitesini kontrol eden AI destekli modüler bir sistem geliştirmek.
 
-### Project Goals
-- Automate destination research and content generation.
-- Find relevant, high-quality destination images.
-- Track image licenses and copyright evidence.
-- Evaluate research, content, image, and technical quality.
-- Require human approval before final export.
-- Produce structured JSON packages for future Django integration.
+Sistem, manuel içerik araştırma ve hazırlama işlemlerini azaltmayı; yöneticinin ise ürün kapsamını, içerik kalitesini ve nihai onayı yönetmesini amaçlar.
+
+### Product Goals
+
+- Popüler ve değerli destinasyonları otomatik keşfetmek.
+- Destinasyonlar hakkında güvenilir kaynaklardan araştırma yapmak.
+- Araştırma sonuçlarını kanıtlarıyla birlikte saklamak.
+- Tarihî, kültürel ve doğal içerikleri yapılandırılmış biçimde üretmek.
+- Uygun destinasyon görsellerini bulmak.
+- Her görselin lisans ve telif durumunu ayrı ayrı değerlendirmek.
+- Üretilen içerik ve görsellerin kalitesini kontrol etmek.
+- Yönetici onayı olmadan nihai çıktı oluşturmamak.
+- Seyahat Ajandası'na aktarılabilecek JSON paketleri hazırlamak.
+
+### Initial Scope
+
+| Alan | Karar |
+|---|---|
+| İlk ülke | Türkiye |
+| İlk keşif kapsamı | İstanbul destinasyonları |
+| İlk keşif hedefi | 50 aday |
+| Uzman ajan pilot destinasyonu | Galata Kulesi |
+| İlk dil | Türkçe (tr) |
+| İlk çıktı formatı | JSON |
+| Hedef entegrasyon | Seyahat Ajandası Django uygulaması |
+| Yayınlama | Otomatik yayınlama yok |
+| Nihai onay | İnsan onayı zorunlu |
 
 ---
 
 ## 2. System Architecture
 
-The system will use a modular multi-agent architecture managed by a central Orchestrator.
+Sistem, merkezi bir Orchestrator tarafından yönetilen modüler bir mimariye sahip olacaktır.
 
-### Agents
+### 2.1. Discovery Module
 
-| Agent | Responsibility | Status |
+Discovery, uzman ajanlardan önce çalışan bağımsız bir keşif modülüdür. Altıncı bir uzman ajan değildir.
+
+Sorumlulukları:
+
+- Belirlenen ülke, şehir ve içerik türüne göre aday aramak.
+- Turistik popülerliği ve kullanıcı ilgisini değerlendirmek.
+- Kaynak güvenilirliğini ve kanıt yeterliliğini değerlendirmek.
+- İçerik zenginliğini ve Seyahat Ajandası açısından ürün değerini değerlendirmek.
+- Mükerrer kayıtları tespit etmek.
+- Adayları puanlayarak yönetici incelemesine sunmak.
+- Yönetici tarafından seçilen adayları uzman ajanların iş akışına aktarmaya hazırlamak.
+
+Discovery, destinasyonun ayrıntılı hikâyesini yazmaz, görsel seçmez ve telif incelemesi yapmaz. Bunlar uzman ajanların sorumluluğundadır.
+
+### 2.2. Specialist Agents
+
+| Agent | Sorumluluk | Tasarım durumu |
 |---|---|---|
-| Research Agent | Research destinations and verify information | Design completed |
-| Content Agent | Generate structured destination content | Design completed |
-| Image Agent | Discover and evaluate image candidates | Design completed |
-| Copyright Agent | Review licenses and preserve evidence | Design completed |
-| Quality Agent | Evaluate the quality of all outputs | Design completed |
-| Orchestrator | Coordinate agents and manage workflows | Design completed |
-
-### Architecture Decisions
-- Custom Python Orchestrator for the initial version.
-- Shared Workflow State.
-- Pydantic input/output validation.
-- SQLite for initial persistence.
-- File system for JSON exports and copyright evidence.
-- Dependency-aware workflow execution.
-- Controlled retry and error handling.
-- Human approval is mandatory.
-- No automatic publishing.
-
----
-
-## 3. Project Progress
-
-### Phase 1 – Project Planning and Scope
-- [x] Define project purpose.
-- [x] Define initial target and pilot destination.
-- [x] Define initial language and output format.
-- [x] Define human approval requirement.
-- [x] Establish project boundaries.
-
-### Phase 2 – System Architecture
-- [x] Define high-level architecture.
-- [x] Define agent responsibilities.
-- [x] Design Orchestrator structure.
-- [x] Define agent communication principles.
-- [x] Design shared Workflow State.
-- [x] Define workflow execution sequence.
-- [x] Define data model and relationships.
-- [x] Define versioning and workflow history.
-
-### Phase 3 – API and Interface Contracts
-- [x] Define common Agent Input/Output structure.
-- [x] Define Research Agent contract.
-- [x] Define Content Agent contract.
-- [x] Define Image Agent contract.
-- [x] Define Copyright Agent contract.
-- [x] Define Quality Agent contract.
-- [x] Define Orchestrator contract.
-
-### Phase 4 – System Requirements
-- [ ] Define Functional Requirements.
-- [ ] Define Non-Functional Requirements.
-- [ ] Define Business Rules.
-- [ ] Define Technical Constraints.
-- [ ] Define Acceptance Criteria.
-
-### Phase 5 – Technical Design
-- [ ] Finalize project directory structure.
-- [ ] Finalize database schema.
-- [ ] Define Pydantic models.
-- [ ] Define agent base interface.
-- [ ] Define workflow persistence.
-- [ ] Define evidence storage structure.
-- [ ] Define JSON export schema.
-
-### Phase 6 – Test Strategy
-- [ ] Define overall test strategy.
-- [ ] Prepare unit test scenarios.
-- [ ] Prepare integration test scenarios.
-- [ ] Prepare workflow test scenarios.
-- [ ] Prepare failure and recovery scenarios.
-- [ ] Define quality evaluation test cases.
-- [ ] Define acceptance test scenarios.
-
-### Phase 7 – Development
-- [ ] Set up Python development environment.
-- [ ] Configure dependencies and environment variables.
-- [ ] Implement common schemas.
-- [ ] Implement Workflow State.
-- [ ] Implement Orchestrator.
-- [ ] Implement Research Agent.
-- [ ] Implement Content Agent.
-- [ ] Implement Image Agent.
-- [ ] Implement Copyright Agent.
-- [ ] Implement Quality Agent.
-- [ ] Implement JSON export.
-
-### Phase 8 – Pilot and Validation
-- [ ] Run the Galata Tower workflow.
-- [ ] Evaluate research accuracy.
-- [ ] Review generated content.
-- [ ] Review image candidates.
-- [ ] Verify copyright evidence.
-- [ ] Run quality evaluations.
-- [ ] Complete human approval.
-- [ ] Validate final JSON package.
-
-### Phase 9 – Integration and Future Improvements
-- [ ] Prepare Django integration.
-- [ ] Map JSON fields to Seyahat Ajandası models.
-- [ ] Test data import.
-- [ ] Expand to additional destinations.
-- [ ] Add multilingual content generation.
-- [ ] Improve automation and performance.
-
----
-
-## 4. Important Design Decisions
-
-| Decision | Selected Approach |
-|---|---|
-| Architecture | Modular Multi-Agent |
-| Orchestration | Custom Python Orchestrator |
-| Agent communication | Through Orchestrator |
-| Shared data | Workflow State |
-| Validation | Pydantic |
-| Initial database | SQLite |
-| Future database option | PostgreSQL |
-| Workflow history | Preserve previous workflows |
-| New content generation | Create a new Workflow |
-| Image candidates | 3 candidates per category |
-| Image categories | 4 |
-| Initial candidate target | 12 |
-| Final image selection | 4 images |
-| Copyright review | Two-stage process |
-| Quality evaluation | Weighted scoring + mandatory checks |
-| Final approval | Human approval required |
-| Initial export | JSON |
-| Publishing | No automatic publishing |
-
----
-
-## 5. Current Project Status
-
-**Current Phase:** System Requirements and Detailed Design
-
-**Completed:** Initial system scope, architecture, data model, agent responsibilities, and API/interface contract drafts.
-
-**Next Task:** Define Functional Requirements and Non-Functional Requirements.
-
-**Development Status:** Not started.
-
-**Pilot Destination:** Galata Tower, Istanbul.
-
----
-
-## 6. Project Principles
-
-1. Research-based content generation.
-2. No unsupported historical or cultural claims.
-3. Clear separation between historical facts and legends.
-4. Traceability between content and research claims.
-5. Individual license assessment for every image.
-6. Preserve copyright evidence and assessment history.
-7. No final export with unresolved critical issues.
-8. Human approval before final package release.
-9. Preserve previous successful workflow results.
-10. Design for future integration with Seyahat Ajandası.
-
----
-
-*This document is the central progress tracker for the Travel Content AI Agent project. Update it as project phases, decisions, and implementation tasks are completed.*
+| Research Agent | Destinasyon hakkında güvenilir kaynaklardan araştırma ve kanıt toplama | Tasarım tamamlandı |
+| Content Agent | Araştırma verilerinden yapılandırılmış içerik üretme | Tasarım tamamlandı |
+| Image Agent | Uygun görsel adaylarını bulma ve değerlendirme | Tasarım tamamlandı |
+| Copyright Agent | Görsellerin lisans ve telif durumunu inceleme | Tas
