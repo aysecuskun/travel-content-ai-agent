@@ -1,3 +1,289 @@
+from apps.catalog.models import DiscoveryCandidateReview
 from django.contrib import admin
 
-# Register your models here.
+from .models import DiscoveryRun, CatalogItem, DiscoveryEvidence
+
+
+@admin.register(DiscoveryRun)
+class DiscoveryRunAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "item_type",
+        "discovery_approach",
+        "country",
+        "city",
+        "candidate_target",
+        "candidates_found",
+        "candidates_created",
+        "duplicates_found",
+        "failed_candidates",
+        "status",
+        "created_at",
+    )
+    list_filter = (
+        "item_type",
+        "discovery_approach",
+        "status",
+        "country",
+    )
+    search_fields = ("name", "city", "country", "summary")
+    readonly_fields = (
+        "candidates_found",
+        "candidates_created",
+        "duplicates_found",
+        "failed_candidates",
+        "created_at",
+        "updated_at",
+        "started_at",
+        "completed_at",
+    )
+    ordering = ("-created_at",)
+
+    fieldsets = (
+        ("Keşif Bilgileri", {
+            "fields": (
+                "name",
+                "item_type",
+                "discovery_approach",
+                "country",
+                "city",
+                "discovery_goal",
+                "candidate_target",
+                "criteria",
+            )
+        }),
+        ("Çalışma Durumu", {
+            "fields": (
+                "status",
+                "started_at",
+                "completed_at",
+                "summary",
+            )
+        }),
+        ("Keşif Sonuçları", {
+            "fields": (
+                "candidates_found",
+                "candidates_created",
+                "duplicates_found",
+                "failed_candidates",
+            )
+        }),
+        ("Sistem Bilgileri", {
+            "fields": ("created_at", "updated_at"),
+        }),
+    )
+
+
+@admin.register(CatalogItem)
+class CatalogItemAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "item_type",
+        "country",
+        "city",
+        "status",
+        "total_score",
+        "score_status",
+        "duplicate_status",
+        "created_at",
+    )
+    list_filter = (
+        "item_type",
+        "status",
+        "country",
+        "city",
+        "score_status",
+        "duplicate_status",
+    )
+    search_fields = (
+        "name",
+        "slug",
+        "alternative_names",
+        "country",
+        "city",
+        "district",
+        "discovery_summary",
+    )
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+        "score_calculated_at",
+    )
+    ordering = ("-created_at",)
+    list_per_page = 25
+    list_select_related = ("duplicate_of",)
+
+    fieldsets = (
+        ("Temel Bilgiler", {
+            "fields": (
+                "name",
+                "slug",
+                "alternative_names",
+                "item_type",
+                "country",
+                "city",
+                "district",
+                "latitude",
+                "longitude",
+            )
+        }),
+        ("Keşif ve İnceleme", {
+            "fields": (
+                "status",
+                "discovery_summary",
+                "review_note",
+                "reviewed_at",
+                "rejection_reason",
+            )
+        }),
+        ("Puanlama", {
+            "fields": (
+                "popularity_score",
+                "source_reliability_score",
+                "content_value_score",
+                "product_value_score",
+                "total_score",
+                "score_status",
+                "score_version",
+                "score_explanation",
+                "score_details",
+                "score_calculated_at",
+            )
+        }),
+        ("Mükerrer Kayıt Kontrolü", {
+            "fields": (
+                "duplicate_status",
+                "duplicate_of",
+            )
+        }),
+        ("Ek Veriler", {
+            "fields": ("metadata",),
+            "classes": ("collapse",),
+        }),
+        ("Sistem Bilgileri", {
+            "fields": ("created_at", "updated_at"),
+        }),
+    )
+
+
+@admin.register(DiscoveryEvidence)
+class DiscoveryEvidenceAdmin(admin.ModelAdmin):
+    list_display = (
+        "catalog_item",
+        "source_name",
+        "source_type",
+        "evidence_type",
+        "supports_criterion",
+        "reliability_score",
+        "evidence_confidence",
+        "collected_at",
+    )
+    list_filter = (
+        "source_type",
+        "evidence_type",
+        "supports_criterion",
+    )
+    search_fields = (
+        "catalog_item__name",
+        "source_name",
+        "source_title",
+        "source_url",
+        "evidence_text",
+    )
+    readonly_fields = ("created_at",)
+    ordering = ("-created_at",)
+    list_per_page = 25
+    list_select_related = ("catalog_item", "discovery_run")
+
+    fieldsets = (
+        ("İlişkili Kayıtlar", {
+            "fields": (
+                "catalog_item",
+                "discovery_run",
+            )
+        }),
+        ("Kaynak Bilgileri", {
+            "fields": (
+                "source_type",
+                "source_name",
+                "source_url",
+                "source_title",
+            )
+        }),
+        ("Kanıt Bilgileri", {
+            "fields": (
+                "evidence_type",
+                "supports_criterion",
+                "evidence_text",
+                "observed_data",
+            )
+        }),
+        ("Güvenilirlik", {
+            "fields": (
+                "reliability_score",
+                "evidence_confidence",
+                "collected_at",
+            )
+        }),
+        ("Sistem Bilgileri", {
+            "fields": ("created_at",),
+        }),
+    )
+
+
+@admin.register(DiscoveryCandidateReview)
+class DiscoveryCandidateReviewAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "matched_catalog_item",
+        "match_confidence",
+        "status",
+        "discovery_run",
+        "created_at",
+    )
+
+    list_filter = (
+        "status",
+        "discovery_run",
+    )
+
+    search_fields = (
+        "candidate_snapshot",
+        "matched_catalog_item__name",
+        "match_reason",
+    )
+
+    readonly_fields = (
+        "created_at",
+    )
+
+    fieldsets = (
+        (
+            "Aday ve eşleşme bilgileri",
+            {
+                "fields": (
+                    "discovery_run",
+                    "matched_catalog_item",
+                    "candidate_snapshot",
+                    "match_confidence",
+                    "match_reason",
+                )
+            },
+        ),
+        (
+            "Yönetici incelemesi",
+            {
+                "fields": (
+                    "status",
+                    "review_note",
+                    "reviewed_at",
+                )
+            },
+        ),
+        (
+            "Sistem bilgileri",
+            {
+                "fields": ("created_at",),
+            },
+        ),
+    )
