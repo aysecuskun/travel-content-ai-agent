@@ -9,11 +9,11 @@ class TavilyConfigurationError(Exception):
 
 
 class TavilySearchError(Exception):
-    """Tavily arama işlemiyle ilgili hata."""
+    """Tavily arama veya içerik çıkarma işlemiyle ilgili hata."""
 
 
 class TavilySearchClient:
-    """Tavily Search API için sağlayıcı bağımsız servis adaptörü."""
+    """Tavily Search ve Extract API için servis adaptörü."""
 
     def __init__(self):
         api_key = os.getenv("TAVILY_API_KEY")
@@ -34,11 +34,15 @@ class TavilySearchClient:
         """
         Web'de arama yapar ve Tavily yanıtını döndürür.
 
-        Ham sonuçlar henüz veritabanına kaydedilmez.
+        Ham sayfa içeriği Markdown formatında istenir.
+        Ham içerik bulunamazsa standart content alanı kullanılabilir.
         """
 
         if not isinstance(query, str) or not query.strip():
             raise ValueError("Arama sorgusu boş olamaz.")
+
+        if not isinstance(max_results, int) or isinstance(max_results, bool):
+            raise ValueError("max_results bir tam sayı olmalıdır.")
 
         if not 1 <= max_results <= 20:
             raise ValueError("max_results 1 ile 20 arasında olmalıdır.")
@@ -55,7 +59,7 @@ class TavilySearchClient:
                 topic="general",
                 max_results=max_results,
                 include_answer=False,
-                include_raw_content=False,
+                include_raw_content="markdown",
             )
 
             if not isinstance(response, dict):
@@ -70,4 +74,83 @@ class TavilySearchClient:
         except Exception as exc:
             raise TavilySearchError(
                 "Tavily arama isteği başarısız oldu."
+            ) from exc
+
+    def extract(
+        self,
+        urls,
+        extract_depth="basic",
+        output_format="markdown",
+        timeout=30,
+        query=None,
+    ):
+        """
+        Verilen web sayfalarının içeriklerini Tavily Extract ile alır.
+
+        Varsayılan olarak Markdown formatında içerik çıkarılır.
+        Birden fazla URL tek istekte gönderilebilir.
+        """
+
+        if isinstance(urls, str):
+            urls = [urls]
+
+        if not isinstance(urls, (list, tuple)) or not urls:
+            raise ValueError("En az bir kaynak URL'si verilmelidir.")
+
+        if len(urls) > 20:
+            raise ValueError("Tek istekte en fazla 20 URL gönderilebilir.")
+
+        normalized_urls = []
+
+        for url in urls:
+            if not isinstance(url, str) or not url.strip():
+                raise ValueError(
+                    "Kaynak URL'leri boş olmayan metin değerleri olmalıdır."
+                )
+
+            normalized_urls.append(url.strip())
+
+        if extract_depth not in ("basic", "advanced"):
+            raise ValueError(
+                "extract_depth basic veya advanced olmalıdır."
+            )
+
+        if output_format not in ("markdown", "text"):
+            raise ValueError(
+                "output_format markdown veya text olmalıdır."
+            )
+
+        if (
+            not isinstance(timeout, (int, float))
+            or isinstance(timeout, bool)
+            or timeout <= 0
+        ):
+            raise ValueError("timeout sıfırdan büyük bir sayı olmalıdır.")
+
+        if query is not None and (
+            not isinstance(query, str) or not query.strip()
+        ):
+            raise ValueError("query verilmişse boş olmayan bir metin olmalıdır.")
+
+        try:
+            response = self.client.extract(
+                urls=normalized_urls,
+                extract_depth=extract_depth,
+                format=output_format,
+                timeout=timeout,
+                query=query.strip() if query else None,
+            )
+
+            if not isinstance(response, dict):
+                raise TavilySearchError(
+                    "Tavily Extract beklenmeyen bir yanıt formatı döndürdü."
+                )
+
+            return response
+
+        except TavilySearchError:
+            raise
+        except Exception as exc:
+            raise TavilySearchError(
+                "Tavily içerik çıkarma isteği başarısız oldu."
             ) from exc

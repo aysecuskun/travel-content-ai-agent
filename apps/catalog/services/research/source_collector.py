@@ -44,6 +44,30 @@ def normalize_provider_score(value):
     return score.quantize(Decimal("0.00001"))
 
 
+def get_source_content(item):
+    """
+    Kaynak içeriğini belirler.
+
+    Öncelik sırası:
+    1. Tavily raw_content
+    2. Tavily content
+
+    İki alan da boşsa None döndürür.
+    """
+
+    raw_content = item.get("raw_content")
+
+    if isinstance(raw_content, str) and raw_content.strip():
+        return raw_content
+
+    content = item.get("content")
+
+    if isinstance(content, str) and content.strip():
+        return content
+
+    return None
+
+
 def collect_sources(
     discovery_run,
     query,
@@ -53,7 +77,9 @@ def collect_sources(
     """
     Tavily ile web araması yapar ve sonuçları veritabanına kaydeder.
 
-    Ham kaynaklar DiscoverySourceResult olarak saklanır.
+    Ham sayfa içeriği varsa öncelikli olarak raw_content saklanır.
+    raw_content bulunamazsa standart content alanı kullanılır.
+
     Bu aşamada aday veya DiscoveryEvidence oluşturulmaz.
     """
 
@@ -63,7 +89,7 @@ def collect_sources(
     if discovery_run.pk is None:
         raise ValueError("DiscoveryRun önce veritabanına kaydedilmelidir.")
 
-    if not query or not query.strip():
+    if not isinstance(query, str) or not query.strip():
         raise ValueError("Arama sorgusu boş olamaz.")
 
     client = TavilySearchClient()
@@ -96,7 +122,13 @@ def collect_sources(
 
             source_url = item.get("url")
 
-            if not source_url or not isinstance(source_url, str):
+            if not isinstance(source_url, str) or not source_url.strip():
+                collection.skipped_count += 1
+                continue
+
+            source_content = get_source_content(item)
+
+            if source_content is None:
                 collection.skipped_count += 1
                 continue
 
@@ -104,9 +136,9 @@ def collect_sources(
                 discovery_run=discovery_run,
                 provider="tavily",
                 search_query=query.strip(),
-                source_url=source_url,
+                source_url=source_url.strip(),
                 source_title=(item.get("title") or "")[:500],
-                content=item.get("content") or "",
+                content=source_content,
                 provider_score=normalize_provider_score(
                     item.get("score")
                 ),
