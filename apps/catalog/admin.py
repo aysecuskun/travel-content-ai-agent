@@ -1,4 +1,3 @@
-
 from django.contrib import admin
 
 from .models import (
@@ -8,6 +7,8 @@ from .models import (
     DiscoveryCandidateReview,
     DiscoverySourceResult,
     ContentDraft,
+    ImageSearchRun,
+    ImageCandidate,
 )
 
 
@@ -445,3 +446,199 @@ class ContentDraftAdmin(admin.ModelAdmin):
         if obj.catalog_item:
             return obj.catalog_item.name
         return obj.discovery_run.name
+
+@admin.register(ImageSearchRun)
+class ImageSearchRunAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "discovery_run",
+        "catalog_item",
+        "provider",
+        "search_query",
+        "status",
+        "results_count",
+        "created_at",
+    )
+
+    list_filter = (
+        "provider",
+        "status",
+        "created_at",
+    )
+
+    search_fields = (
+        "search_query",
+        "discovery_run__name",
+        "catalog_item__name",
+        "error_message",
+    )
+
+    readonly_fields = (
+        "results_count",
+        "started_at",
+        "completed_at",
+        "created_at",
+        "updated_at",
+    )
+
+    list_select_related = (
+        "discovery_run",
+        "catalog_item",
+    )
+
+    ordering = ("-created_at",)
+    list_per_page = 25
+
+    fieldsets = (
+        ("Arama Bilgileri", {
+            "fields": (
+                "discovery_run",
+                "catalog_item",
+                "provider",
+                "search_query",
+                "requested_count",
+            )
+        }),
+        ("Çalışma Durumu", {
+            "fields": (
+                "status",
+                "results_count",
+                "error_message",
+                "started_at",
+                "completed_at",
+            )
+        }),
+        ("Sistem Bilgileri", {
+            "fields": (
+                "created_at",
+                "updated_at",
+            )
+        }),
+    )
+
+
+@admin.register(ImageCandidate)
+class ImageCandidateAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "title",
+        "photographer_name",
+        "get_provider",
+        "license_name",
+        "commercial_use_allowed",
+        "copyright_status",
+        "selected_for_use",
+        "get_export_eligibility",
+    )
+
+    list_filter = (
+        "copyright_status",
+        "selected_for_use",
+        "commercial_use_allowed",
+        "modification_allowed",
+        "attribution_required",
+        "search_run__provider",
+    )
+
+    search_fields = (
+        "title",
+        "photographer_name",
+        "rights_holder",
+        "license_name",
+        "license_code",
+        "provider_image_id",
+        "source_page_url",
+        "search_run__search_query",
+        "search_run__discovery_run__name",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+        "get_export_eligibility",
+    )
+
+    list_select_related = (
+        "search_run",
+        "search_run__discovery_run",
+    )
+
+    ordering = ("-created_at",)
+    list_per_page = 25
+
+    fieldsets = (
+        ("Arama ve Kaynak Bilgileri", {
+            "fields": (
+                "search_run",
+                "provider_image_id",
+                "title",
+                "image_url",
+                "thumbnail_url",
+                "source_page_url",
+            )
+        }),
+        ("Fotoğrafçı ve Lisans Bilgileri", {
+            "fields": (
+                "photographer_name",
+                "rights_holder",
+                "license_code",
+                "license_name",
+                "license_url",
+                "commercial_use_allowed",
+                "modification_allowed",
+                "attribution_required",
+                "attribution_text",
+                "permission_evidence_url",
+            )
+        }),
+        ("Telif Kanıtları ve İnceleme", {
+            "fields": (
+                "rights_evidence",
+                "rights_checked_at",
+                "copyright_status",
+                "copyright_review_note",
+                "copyright_reviewed_at",
+                "get_export_eligibility",
+            )
+        }),
+        ("Görsel Teknik Bilgileri", {
+            "fields": (
+                "width",
+                "height",
+                "file_format",
+                "file_hash_sha256",
+            )
+        }),
+        ("Puanlama ve Kullanım", {
+            "fields": (
+                "match_score",
+                "quality_score",
+                "selected_for_use",
+                "image_role",
+                "display_order",
+            )
+        }),
+        ("Ham Sağlayıcı Verisi", {
+            "fields": (
+                "raw_provider_data",
+            ),
+            "classes": ("collapse",),
+        }),
+        ("Sistem Bilgileri", {
+            "fields": (
+                "created_at",
+                "updated_at",
+            )
+        }),
+    )
+
+    @admin.display(description="Sağlayıcı")
+    def get_provider(self, obj):
+        return obj.search_run.get_provider_display()
+
+    @admin.display(
+        description="Dışa Aktarım Uygunluğu",
+        boolean=True,
+    )
+    def get_export_eligibility(self, obj):
+        return obj.is_eligible_for_export

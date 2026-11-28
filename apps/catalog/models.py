@@ -951,3 +951,408 @@ class ContentDraft(models.Model):
             else self.discovery_run.name
         )
         return f"{subject} - İçerik v{self.version}"
+
+# ============================================================
+# 7. IMAGE SEARCH RUN
+# ============================================================
+
+class ImageSearchRun(models.Model):
+    """Bir katalog kaydı için tek bir sağlayıcıda yürütülen görsel araması."""
+
+    class Provider(models.TextChoices):
+        WIKIMEDIA = "wikimedia", "Wikimedia Commons"
+        PIXABAY = "pixabay", "Pixabay"
+        FLICKR = "flickr", "Flickr"
+        UNSPLASH = "unsplash", "Unsplash"
+        OTHER = "other", "Diğer"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Bekliyor"
+        RUNNING = "running", "Çalışıyor"
+        COMPLETED = "completed", "Tamamlandı"
+        PARTIAL = "partial", "Kısmen tamamlandı"
+        FAILED = "failed", "Başarısız"
+        CANCELLED = "cancelled", "İptal edildi"
+
+    discovery_run = models.ForeignKey(
+        DiscoveryRun,
+        on_delete=models.PROTECT,
+        related_name="image_search_runs",
+        verbose_name="Keşif çalışması",
+    )
+
+    catalog_item = models.ForeignKey(
+        CatalogItem,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="image_search_runs",
+        verbose_name="Katalog kaydı",
+        help_text="Arama henüz katalog kaydına bağlanmadıysa boş bırakılabilir.",
+    )
+
+    provider = models.CharField(
+        max_length=30,
+        choices=Provider.choices,
+        verbose_name="Görsel sağlayıcısı",
+    )
+
+    search_query = models.CharField(
+        max_length=500,
+        verbose_name="Arama sorgusu",
+    )
+
+    requested_count = models.PositiveSmallIntegerField(
+        default=20,
+        validators=[MinValueValidator(1)],
+        verbose_name="İstenen sonuç sayısı",
+    )
+
+    results_count = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Bulunan sonuç sayısı",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        verbose_name="Arama durumu",
+    )
+
+    error_message = models.TextField(
+        blank=True,
+        verbose_name="Hata açıklaması",
+    )
+
+    started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Başlangıç zamanı",
+    )
+
+    completed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Tamamlanma zamanı",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Oluşturulma zamanı",
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Güncellenme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Görsel arama çalışması"
+        verbose_name_plural = "Görsel arama çalışmaları"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["discovery_run", "status"]),
+            models.Index(fields=["catalog_item", "provider"]),
+            models.Index(fields=["provider", "status"]),
+        ]
+
+    def __str__(self):
+        subject = (
+            self.catalog_item.name
+            if self.catalog_item
+            else self.discovery_run.name
+        )
+        return f"{subject} - {self.get_provider_display()}"
+
+
+# ============================================================
+# 8. IMAGE CANDIDATE
+# ============================================================
+
+class ImageCandidate(models.Model):
+    """
+    Görsel sağlayıcısından bulunan aday ve bu görselin kullanım hakkı
+    incelemesine ilişkin kayıt.
+
+    Bir görselin bulunmuş veya seçilmiş olması, kullanım hakkının
+    onaylandığı anlamına gelmez. Dışa aktarma uygunluğu ayrıca kontrol edilir.
+    """
+
+    class CopyrightStatus(models.TextChoices):
+        UNVERIFIED = "unverified", "Henüz doğrulanmadı"
+        PENDING = "pending", "Telif incelemesi bekliyor"
+        APPROVED = "approved", "Kullanım için onaylandı"
+        REJECTED = "rejected", "Kullanımı reddedildi"
+        PERMISSION_REQUIRED = "permission_required", "İzin alınması gerekiyor"
+
+    search_run = models.ForeignKey(
+        ImageSearchRun,
+        on_delete=models.PROTECT,
+        related_name="candidates",
+        verbose_name="Görsel arama çalışması",
+    )
+
+    provider_image_id = models.CharField(
+        max_length=250,
+        blank=True,
+        verbose_name="Sağlayıcı görsel kimliği",
+    )
+
+    image_url = models.URLField(
+        max_length=2000,
+        verbose_name="Orijinal görsel bağlantısı",
+    )
+
+    thumbnail_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="Önizleme görseli bağlantısı",
+    )
+
+    source_page_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="Orijinal kaynak sayfası",
+        help_text="Görselin lisans ve hak sahibi bilgilerinin kontrol edileceği sayfa.",
+    )
+
+    title = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name="Görsel başlığı",
+    )
+
+    photographer_name = models.CharField(
+        max_length=250,
+        blank=True,
+        verbose_name="Fotoğrafçı / eser sahibi",
+    )
+
+    rights_holder = models.CharField(
+        max_length=250,
+        blank=True,
+        verbose_name="Hak sahibi",
+    )
+
+    license_code = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Lisans kodu",
+        help_text="Örnek: CC0, CC-BY-4.0 veya sağlayıcıya özgü lisans kodu.",
+    )
+
+    license_name = models.CharField(
+        max_length=250,
+        blank=True,
+        verbose_name="Lisans adı",
+    )
+
+    license_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="Lisans metni bağlantısı",
+    )
+
+    commercial_use_allowed = models.BooleanField(
+        null=True,
+        blank=True,
+        verbose_name="Ticari kullanıma izin veriliyor mu?",
+        help_text="Yalnızca lisans koşulları incelendikten sonra doldurulmalıdır.",
+    )
+
+    modification_allowed = models.BooleanField(
+        null=True,
+        blank=True,
+        verbose_name="Değiştirmeye izin veriliyor mu?",
+    )
+
+    attribution_required = models.BooleanField(
+        null=True,
+        blank=True,
+        verbose_name="Atıf gerekiyor mu?",
+    )
+
+    attribution_text = models.TextField(
+        blank=True,
+        verbose_name="Gerekli atıf metni",
+    )
+
+    permission_evidence_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="İzin belgesi / kanıt bağlantısı",
+        help_text="Doğrudan izin veya lisans kanıtının bulunduğu bağlantı.",
+    )
+
+    rights_evidence = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="Lisans ve hak kanıtı arşivi",
+        help_text=(
+            "Kontrol tarihi, lisans sayfası bilgileri, alınan izin, "
+            "atıf koşulları ve arşiv kayıtlarının yapılandırılmış özeti."
+        ),
+    )
+
+    rights_checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Lisansın kontrol edildiği zaman",
+    )
+
+    copyright_status = models.CharField(
+        max_length=30,
+        choices=CopyrightStatus.choices,
+        default=CopyrightStatus.UNVERIFIED,
+        verbose_name="Telif inceleme durumu",
+    )
+
+    copyright_review_note = models.TextField(
+        blank=True,
+        verbose_name="Telif inceleme notu",
+    )
+
+    copyright_reviewed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Telif inceleme zamanı",
+    )
+
+    width = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Görsel genişliği (px)",
+    )
+
+    height = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="Görsel yüksekliği (px)",
+    )
+
+    file_format = models.CharField(
+        max_length=30,
+        blank=True,
+        verbose_name="Dosya biçimi",
+    )
+
+    file_hash_sha256 = models.CharField(
+        max_length=64,
+        blank=True,
+        verbose_name="Arşivlenen dosyanın SHA-256 özeti",
+        help_text="Dosyanın sonradan değişip değişmediğini kontrol etmeye yardımcı olur.",
+    )
+
+    match_score = models.DecimalField(
+        max_digits=4,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(0),
+            MaxValueValidator(1),
+        ],
+        verbose_name="Destinasyon eşleşme puanı",
+    )
+
+    quality_score = models.DecimalField(
+        max_digits=4,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        validators=[
+            MinValueValidator(0),
+            MaxValueValidator(1),
+        ],
+        verbose_name="Görsel kalite puanı",
+    )
+
+    selected_for_use = models.BooleanField(
+        default=False,
+        verbose_name="Kullanım için seçildi mi?",
+    )
+
+    image_role = models.CharField(
+        max_length=50,
+        blank=True,
+        verbose_name="Görsel kullanım kategorisi",
+        help_text="Örneğin kapak, mimari detay, çevre veya atmosfer.",
+    )
+
+    display_order = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        verbose_name="Gösterim sırası",
+    )
+
+    raw_provider_data = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="Sağlayıcının ham yanıtı",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Oluşturulma zamanı",
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Güncellenme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Görsel adayı"
+        verbose_name_plural = "Görsel adayları"
+        ordering = ["-match_score", "-quality_score", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["search_run", "provider_image_id"],
+                condition=~models.Q(provider_image_id=""),
+                name="unique_image_candidate_provider_id_per_run",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["search_run", "copyright_status"]),
+            models.Index(fields=["selected_for_use", "copyright_status"]),
+            models.Index(fields=["photographer_name"]),
+        ]
+    @property
+    def is_eligible_for_export(self):
+        """
+        Görselin dışa aktarım için asgari telif ve kullanım
+        koşullarını karşılayıp karşılamadığını kontrol eder.
+
+        Bu kontrol hukuki doğrulamanın yerine geçmez.
+        """
+        has_license_evidence = (
+            bool(self.license_name and self.license_url)
+            or bool(self.permission_evidence_url)
+        )
+
+        attribution_is_valid = (
+            self.attribution_required is False
+            or (
+                self.attribution_required is True
+                and bool(self.attribution_text.strip())
+            )
+        )
+
+        return (
+            self.selected_for_use is True
+            and self.copyright_status == self.CopyrightStatus.APPROVED
+            and self.commercial_use_allowed is True
+            and self.modification_allowed is True
+            and bool(self.source_page_url)
+            and has_license_evidence
+            and self.rights_checked_at is not None
+            and self.copyright_reviewed_at is not None
+            and self.attribution_required is not None
+            and attribution_is_valid
+        )
+
+
+    def __str__(self):
+        return self.title or self.provider_image_id or self.image_url
