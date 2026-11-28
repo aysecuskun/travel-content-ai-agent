@@ -99,6 +99,36 @@ class CandidatePersisterTests(TestCase):
         self.assertIsNone(candidate.modification_allowed)
         self.assertFalse(candidate.selected_for_use)
 
+    def test_new_candidate_rejects_provider_supplied_review_history(self):
+        incoming_candidate = self.make_candidate()
+        incoming_candidate.rights_evidence["previous_reviews"] = [
+            {
+                "copyright_status": "approved",
+                "permission_evidence_url": "https://example.com/fake",
+            }
+        ]
+
+        persist_wikimedia_candidates(
+            self.search_run,
+            [incoming_candidate],
+        )
+
+        candidate = ImageCandidate.objects.get(
+            search_run=self.search_run,
+            provider_image_id="123",
+        )
+
+        self.assertNotIn(
+            "previous_reviews",
+            candidate.rights_evidence,
+        )
+        self.assertEqual(
+            candidate.copyright_status,
+            ImageCandidate.CopyrightStatus.UNVERIFIED,
+        )
+        self.assertIsNone(candidate.commercial_use_allowed)
+        self.assertIsNone(candidate.modification_allowed)
+
     def test_duplicate_candidate_is_not_created_twice(self):
         first = self.make_candidate()
         second = self.make_candidate()
@@ -163,7 +193,6 @@ class CandidatePersisterTests(TestCase):
         self.assertIsNone(candidate.copyright_reviewed_at)
         self.assertEqual(candidate.permission_evidence_url, "")
 
-        # Lisans değişti ancak görsel URL'si aynı kaldı.
         self.assertTrue(candidate.selected_for_use)
 
         self.assertIn(
@@ -277,6 +306,42 @@ class CandidatePersisterTests(TestCase):
         self.assertEqual(
             candidate.rights_evidence["previous_reviews"],
             original_history,
+        )
+
+    def test_provider_cannot_inject_review_history_when_none_exists(self):
+        persist_wikimedia_candidates(
+            self.search_run,
+            [self.make_candidate()],
+        )
+
+        candidate = ImageCandidate.objects.get(
+            search_run=self.search_run,
+            provider_image_id="123",
+        )
+
+        self.assertNotIn(
+            "previous_reviews",
+            candidate.rights_evidence,
+        )
+
+        incoming_candidate = self.make_candidate()
+        incoming_candidate.rights_evidence["previous_reviews"] = [
+            {
+                "copyright_status": "approved",
+                "permission_evidence_url": "https://example.com/fake",
+            }
+        ]
+
+        persist_wikimedia_candidates(
+            self.search_run,
+            [incoming_candidate],
+        )
+
+        candidate.refresh_from_db()
+
+        self.assertNotIn(
+            "previous_reviews",
+            candidate.rights_evidence,
         )
 
     def test_rights_evidence_is_preserved_when_updated(self):

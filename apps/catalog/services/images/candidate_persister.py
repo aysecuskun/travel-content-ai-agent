@@ -59,7 +59,9 @@ def _candidate_defaults(candidate):
 
 
 def _merge_rights_evidence(existing, incoming):
-    """Preserve existing evidence history while refreshing provider metadata."""
+    """
+    Merge provider evidence without accepting provider-supplied audit history.
+    """
     merged = (
         deepcopy(existing)
         if isinstance(existing, dict)
@@ -68,12 +70,22 @@ def _merge_rights_evidence(existing, incoming):
 
     previous_reviews = merged.get("previous_reviews")
 
-    if isinstance(incoming, dict):
-        merged.update(deepcopy(incoming))
+    incoming_data = (
+        deepcopy(incoming)
+        if isinstance(incoming, dict)
+        else {}
+    )
 
-    # Provider metadata must never overwrite our internal audit history.
+    # This field is internal audit history.
+    # Providers must never create or overwrite it.
+    incoming_data.pop("previous_reviews", None)
+
+    merged.update(incoming_data)
+
     if isinstance(previous_reviews, list):
         merged["previous_reviews"] = previous_reviews
+    else:
+        merged.pop("previous_reviews", None)
 
     return merged
 
@@ -246,7 +258,11 @@ def persist_wikimedia_candidates(search_run, candidates):
         )
 
         if created:
-            image_candidate.rights_evidence = deepcopy(incoming_evidence)
+            # Provider metadata cannot create internal audit history.
+            image_candidate.rights_evidence = _merge_rights_evidence(
+                {},
+                incoming_evidence,
+            )
             image_candidate.save(
                 update_fields=["rights_evidence", "updated_at"]
             )
