@@ -1,4 +1,5 @@
 
+from django.conf import settings
 from django.db import models
 from django.core.validators import (
     MinValueValidator,
@@ -952,6 +953,7 @@ class ContentDraft(models.Model):
         )
         return f"{subject} - İçerik v{self.version}"
 
+
 # ============================================================
 # 7. IMAGE SEARCH RUN
 # ============================================================
@@ -1102,6 +1104,12 @@ class ImageCandidate(models.Model):
     image_url = models.URLField(
         max_length=2000,
         verbose_name="Orijinal görsel bağlantısı",
+    )
+
+    image_file = models.ImageField(
+        upload_to="catalog/images/%Y/%m/",
+        blank=True,
+        verbose_name="İndirilen görsel dosyası",
     )
 
     thumbnail_url = models.URLField(
@@ -1319,40 +1327,353 @@ class ImageCandidate(models.Model):
             models.Index(fields=["selected_for_use", "copyright_status"]),
             models.Index(fields=["photographer_name"]),
         ]
+
+    def get_rights_metadata_snapshot(self):
+        """
+        Telif incelemesine esas güncel metadata'nın
+        karşılaştırılabilir anlık görüntüsünü oluşturur.
+        """
+        return {
+            "image_url": self.image_url,
+            "file_hash_sha256": self.file_hash_sha256,
+            "source_page_url": self.source_page_url,
+            "title": self.title,
+            "photographer_name": self.photographer_name,
+            "rights_holder": self.rights_holder,
+            "license_code": self.license_code,
+            "license_name": self.license_name,
+            "license_url": self.license_url,
+            "commercial_use_allowed": self.commercial_use_allowed,
+            "modification_allowed": self.modification_allowed,
+            "attribution_required": self.attribution_required,
+            "attribution_text": self.attribution_text,
+            "permission_evidence_url": self.permission_evidence_url,
+            "rights_evidence": self.rights_evidence,
+        }
+
     @property
     def is_eligible_for_export(self):
         """
-        Görselin dışa aktarım için asgari telif ve kullanım
-        koşullarını karşılayıp karşılamadığını kontrol eder.
+        Güncel ve eşleşen lisans politikası değerlendirmesi ile
+        insan telif onayı olmadan görselin dışa aktarılmasına izin vermez.
 
-        Bu kontrol hukuki doğrulamanın yerine geçmez.
+        Politika reddi insan onayıyla aşılamaz.
+        Politika kabulü de insan onayının yerine geçmez.
         """
+
+        if not self.selected_for_use:
+            return False
+
+        if self.copyright_status != self.CopyrightStatus.APPROVED:
+            return False
+
+        if self.commercial_use_allowed is not True:
+            return False
+
+        if self.modification_allowed is not True:
+            return False
+
+        if self.attribution_required is None:
+            return False
+
+        if (
+            self.attribution_required is True
+            and not self.attribution_text.strip()
+        ):
+            return False
+
+        if not self.source_page_url:
+            return False
+
         has_license_evidence = (
             bool(self.license_name and self.license_url)
             or bool(self.permission_evidence_url)
         )
 
-        attribution_is_valid = (
-            self.attribution_required is False
-            or (
-                self.attribution_required is True
-                and bool(self.attribution_text.strip())
-            )
+        if not has_license_evidence:
+            return False
+
+        if not self.rights_checked_at or not self.copyright_reviewed_at:
+            return False
+
+        # Son insan telif incelemesini kontrol et.
+        latest_review = self.copyright_reviews.order_by(
+            "-created_at",
+            "-pk",
+        ).first()
+
+        if latest_review is None:
+            return False
+
+        if latest_review.decision != ImageCopyrightReview.Decision.APPROVED:
+            return False
+
+        current_metadata = self.get_rights_metadata_snapshot()
+
+        if latest_review.metadata_snapshot != current_metadata:
+            return False
+
+        # Son lisans politika değerlendirmesini kontrol et.
+        latest_policy_evaluation = (
+            self.license_policy_evaluations.order_by(
+                "-created_at",
+                "-pk",
+            ).first()
         )
 
-        return (
-            self.selected_for_use is True
-            and self.copyright_status == self.CopyrightStatus.APPROVED
-            and self.commercial_use_allowed is True
-            and self.modification_allowed is True
-            and bool(self.source_page_url)
-            and has_license_evidence
-            and self.rights_checked_at is not None
-            and self.copyright_reviewed_at is not None
-            and self.attribution_required is not None
-            and attribution_is_valid
-        )
+        if latest_policy_evaluation is None:
+            return False
 
+        if (
+            latest_policy_evaluation.metadata_snapshot
+            != current_metadata
+        ):
+            return False
+
+        # Politika reddi insan onayıyla geçersiz kılınamaz.
+        if (
+            latest_policy_evaluation.decision
+            == ImageLicensePolicyEvaluation.Decision.REJECT
+        ):
+            return False
+
+        # Bilinmeyen veya desteklenmeyen kararlar güvenli biçimde engellenir.
+        if latest_policy_evaluation.decision not in (
+            ImageLicensePolicyEvaluation.Decision.ACCEPT,
+            ImageLicensePolicyEvaluation.Decision.REVIEW,
+        ):
+            return False
+
+        return True
 
     def __str__(self):
         return self.title or self.provider_image_id or self.image_url
+
+
+# ============================================================
+# 9. IMAGE COPYRIGHT REVIEW
+# ============================================================
+
+class ImageCopyrightReview(models.Model):
+    """
+    Bir görsel adayı için gerçekleştirilen telif incelemesinin
+    değiştirilmeyen denetim kaydı.
+    """
+
+    class Decision(models.TextChoices):
+        APPROVED = "approved", "Onaylandı"
+        REJECTED = "rejected", "Reddedildi"
+
+    image_candidate = models.ForeignKey(
+        ImageCandidate,
+        on_delete=models.PROTECT,
+        related_name="copyright_reviews",
+        verbose_name="Görsel adayı",
+    )
+
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="image_copyright_reviews",
+        verbose_name="İncelemeyi yapan",
+    )
+
+    decision = models.CharField(
+        max_length=20,
+        choices=Decision.choices,
+        verbose_name="İnceleme kararı",
+    )
+
+    commercial_use_allowed = models.BooleanField(
+        verbose_name="Ticari kullanıma izin veriliyor mu?",
+    )
+
+    modification_allowed = models.BooleanField(
+        verbose_name="Değiştirmeye izin veriliyor mu?",
+    )
+
+    attribution_required = models.BooleanField(
+        verbose_name="Atıf gerekiyor mu?",
+    )
+
+    attribution_text = models.TextField(
+        blank=True,
+        verbose_name="Atıf metni",
+    )
+
+    license_code = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="İncelenen lisans kodu",
+    )
+
+    license_name = models.CharField(
+        max_length=250,
+        blank=True,
+        verbose_name="İncelenen lisans adı",
+    )
+
+    license_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="İncelenen lisans bağlantısı",
+    )
+
+    source_page_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="İncelenen kaynak sayfası",
+    )
+
+    permission_evidence_url = models.URLField(
+        max_length=2000,
+        blank=True,
+        verbose_name="İzin kanıtı bağlantısı",
+    )
+
+    metadata_snapshot = models.JSONField(
+        default=dict,
+        verbose_name="İnceleme anındaki metadata",
+    )
+
+    review_note = models.TextField(
+        blank=True,
+        verbose_name="İnceleme notu",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="İnceleme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Görsel telif incelemesi"
+        verbose_name_plural = "Görsel telif incelemeleri"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["image_candidate", "-created_at"],
+                name="img_copyright_review_idx",
+            ),
+            models.Index(
+                fields=["decision", "-created_at"],
+                name="img_copyright_decision_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.image_candidate} - "
+            f"{self.get_decision_display()} - "
+            f"{self.created_at:%Y-%m-%d %H:%M}"
+        )
+
+
+# ============================================================
+# 10. IMAGE LICENSE POLICY EVALUATION
+# ============================================================
+
+class ImageLicensePolicyEvaluation(models.Model):
+    """
+    Görsel lisansının merkezi politika kurallarına göre
+    değerlendirilmesinin değiştirilmeyen denetim kaydı.
+
+    Bu kayıt insan telif onayı değildir.
+    """
+
+    class Decision(models.TextChoices):
+        ACCEPT = "accept", "Politika koşulları uygun"
+        REVIEW = "review", "İnsan incelemesi gerekiyor"
+        REJECT = "reject", "Politika gereği reddedildi"
+
+    image_candidate = models.ForeignKey(
+        ImageCandidate,
+        on_delete=models.PROTECT,
+        related_name="license_policy_evaluations",
+        verbose_name="Görsel adayı",
+    )
+
+    policy_code = models.CharField(
+        max_length=100,
+        blank=True,
+        verbose_name="Normalize edilmiş lisans kodu",
+    )
+
+    policy_version = models.CharField(
+        max_length=30,
+        verbose_name="Politika sürümü",
+    )
+
+    decision = models.CharField(
+        max_length=20,
+        choices=Decision.choices,
+        verbose_name="Politika kararı",
+    )
+
+    commercial_use_allowed = models.BooleanField(
+        null=True,
+        blank=True,
+        verbose_name="Ticari kullanım izni",
+    )
+
+    modification_allowed = models.BooleanField(
+        null=True,
+        blank=True,
+        verbose_name="Değiştirme izni",
+    )
+
+    attribution_required = models.BooleanField(
+        null=True,
+        blank=True,
+        verbose_name="Atıf zorunluluğu",
+    )
+
+    reasons = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Karar gerekçeleri",
+    )
+
+    metadata_snapshot = models.JSONField(
+        default=dict,
+        verbose_name="Değerlendirme anındaki lisans metadata'sı",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Değerlendirme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Lisans politika değerlendirmesi"
+        verbose_name_plural = "Lisans politika değerlendirmeleri"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["image_candidate", "-created_at"],
+                name="img_license_policy_idx",
+            ),
+            models.Index(
+                fields=["decision", "-created_at"],
+                name="img_license_decision_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValueError(
+                "Lisans politika değerlendirme kayıtları değiştirilemez."
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError(
+            "Lisans politika değerlendirme kayıtları silinemez."
+        )
+
+    def __str__(self):
+        return (
+            f"{self.image_candidate} - "
+            f"{self.get_decision_display()} - "
+            f"{self.policy_version}"
+        )

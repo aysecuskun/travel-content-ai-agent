@@ -69,10 +69,12 @@ def run_wikimedia_image_search(search_run, client=None):
         ]
     )
 
-    if client is None:
-        client = WikimediaCommonsClient()
-
     try:
+        # İstemci oluşturma da try bloğunda olmalı.
+        # Böylece oluşturma hatasında kayıt RUNNING kalmaz.
+        if client is None:
+            client = WikimediaCommonsClient()
+
         candidates = client.search_images(
             query,
             limit=search_run.requested_count,

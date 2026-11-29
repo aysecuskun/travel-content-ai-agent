@@ -29,3 +29,6 @@ db.sqlite3-journal
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Downloaded media files
+/media/

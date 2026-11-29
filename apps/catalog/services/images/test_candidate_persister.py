@@ -1,14 +1,19 @@
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 
 from apps.catalog.models import (
     DiscoveryRun,
     ImageCandidate,
+    ImageCopyrightReview,
     ImageSearchRun,
 )
 from apps.catalog.services.images.candidate_persister import (
     persist_wikimedia_candidates,
+)
+from apps.catalog.services.images.copyright_review_service import (
+    review_image_copyright,
 )
 from apps.catalog.services.images.wikimedia_client import (
     WikimediaImageCandidate,
@@ -27,6 +32,14 @@ class CandidatePersisterTests(TestCase):
             provider=ImageSearchRun.Provider.WIKIMEDIA,
             search_query="Galata Tower",
             requested_count=10,
+        )
+
+        self.user_model = get_user_model()
+        self.reviewer = self.user_model.objects.create_user(
+            username="image-reviewer",
+            email="reviewer@example.com",
+            password="test-password",
+            is_staff=True,
         )
 
     def make_candidate(
@@ -61,6 +74,42 @@ class CandidatePersisterTests(TestCase):
             },
         )
 
+    def create_real_review(self, candidate, note="Önceki telif incelemesi."):
+        """
+        Create a real review through the application review service.
+
+        The review service is responsible for validating the decision
+        and persisting its immutable metadata snapshot.
+        """
+        candidate.commercial_use_allowed = True
+        candidate.modification_allowed = True
+        candidate.rights_checked_at = timezone.now()
+        candidate.permission_evidence_url = (
+            "https://example.com/permission-evidence"
+        )
+        candidate.save(
+            update_fields=[
+                "commercial_use_allowed",
+                "modification_allowed",
+                "rights_checked_at",
+                "permission_evidence_url",
+                "updated_at",
+            ]
+        )
+
+        review_image_copyright(
+            candidate,
+            self.reviewer,
+            ImageCopyrightReview.Decision.APPROVED,
+            note,
+        )
+
+        candidate.refresh_from_db()
+
+        return ImageCopyrightReview.objects.get(
+            image_candidate=candidate,
+        )
+
     def test_new_candidate_is_created(self):
         result = persist_wikimedia_candidates(
             self.search_run,
@@ -78,7 +127,10 @@ class CandidatePersisterTests(TestCase):
 
         self.assertEqual(candidate.title, "File:Galata Tower.jpg")
         self.assertEqual(candidate.license_code, "CC BY-SA 4.0")
-        self.assertEqual(candidate.photographer_name, "Example Photographer")
+        self.assertEqual(
+            candidate.photographer_name,
+            "Example Photographer",
+        )
 
     def test_new_candidate_is_never_automatically_approved(self):
         persist_wikimedia_candidates(
@@ -159,17 +211,121 @@ class CandidatePersisterTests(TestCase):
             provider_image_id="123",
         )
 
-        candidate.copyright_status = ImageCandidate.CopyrightStatus.APPROVED
-        candidate.commercial_use_allowed = True
-        candidate.modification_allowed = True
-        candidate.rights_checked_at = timezone.now()
-        candidate.copyright_reviewed_at = timezone.now()
-        candidate.permission_evidence_url = (
-            "https://example.com/old-permission"
+        review = self.create_real_review(
+            candidate,
+            "Önceki yönetici incelemesi.",
         )
-        candidate.copyright_review_note = "Önceki yönetici incelemesi."
+
         candidate.selected_for_use = True
-        candidate.save()
+        candidate.save(update_fields=["selected_for_use", "updated_at"])
+
+        original_snapshot = review.metadata_snapshot.copy()
+
+        persist_wikimedia_candidates(
+            self.search_run,
+            [
+                self.make_candidate(
+                    license_name="Updated license metadata",
+                    license_code="UPDATED",
+                )
+            ],
+        )
+
+        candidate.refresh_from_db()
+        review.refresh_from_db()
+
+        self.assertEqual(
+            candidate.copyright_status,
+            ImageCandidate.CopyrightStatus.PENDING,
+        )
+        self.assertIsNone(candidate.commercial_use_allowed)
+        self.assertIsNone(candidate.modification_allowed)
+        self.assertIsNone(candidate.rights_checked_at)
+        self.assertIsNone(candidate.copyright_reviewed_at)
+        self.assertEqual(candidate.permission_evidence_url, "")
+
+        # License changed, but image URL did not change.
+        self.assertTrue(candidate.selected_for_use)
+
+        self.assertIn(
+            "yeniden inceleme gerekiyor",
+            candidate.copyright_review_note,
+        )
+        self.assertEqual(candidate.license_code, "UPDATED")
+
+        # The immutable review remains unchanged.
+        self.assertEqual(
+            ImageCopyrightReview.objects.filter(
+                pk=review.pk,
+            ).count(),
+            1,
+        )
+        self.assertEqual(review.metadata_snapshot, original_snapshot)
+
+    def test_previous_license_metadata_snapshot_is_preserved(self):
+        persist_wikimedia_candidates(
+            self.search_run,
+            [self.make_candidate()],
+        )
+
+        candidate = ImageCandidate.objects.get(
+            search_run=self.search_run,
+            provider_image_id="123",
+        )
+
+        review = self.create_real_review(candidate)
+
+        original_snapshot = review.metadata_snapshot.copy()
+
+        self.assertEqual(
+            original_snapshot["license_code"],
+            "CC BY-SA 4.0",
+        )
+
+        persist_wikimedia_candidates(
+            self.search_run,
+            [
+                self.make_candidate(
+                    license_name="Updated license metadata",
+                    license_code="UPDATED",
+                )
+            ],
+        )
+
+        candidate.refresh_from_db()
+        review.refresh_from_db()
+
+        self.assertEqual(
+            review.metadata_snapshot,
+            original_snapshot,
+        )
+        self.assertEqual(
+            candidate.rights_evidence["metadata_snapshot"],
+            {"LicenseShortName": "UPDATED"},
+        )
+
+        self.assertEqual(
+            ImageCopyrightReview.objects.filter(
+                image_candidate=candidate,
+            ).count(),
+            1,
+        )
+
+    def test_unreviewed_candidate_update_does_not_create_review_history(self):
+        persist_wikimedia_candidates(
+            self.search_run,
+            [self.make_candidate()],
+        )
+
+        candidate = ImageCandidate.objects.get(
+            search_run=self.search_run,
+            provider_image_id="123",
+        )
+
+        self.assertEqual(
+            candidate.copyright_status,
+            ImageCandidate.CopyrightStatus.UNVERIFIED,
+        )
 
         persist_wikimedia_candidates(
             self.search_run,
@@ -187,43 +343,18 @@ class CandidatePersisterTests(TestCase):
             candidate.copyright_status,
             ImageCandidate.CopyrightStatus.PENDING,
         )
-        self.assertIsNone(candidate.commercial_use_allowed)
-        self.assertIsNone(candidate.modification_allowed)
-        self.assertIsNone(candidate.rights_checked_at)
-        self.assertIsNone(candidate.copyright_reviewed_at)
-        self.assertEqual(candidate.permission_evidence_url, "")
-
-        self.assertTrue(candidate.selected_for_use)
-
-        self.assertIn(
-            "Önceki yönetici incelemesi.",
-            candidate.copyright_review_note,
-        )
-        self.assertIn(
-            "yeniden inceleme gerekiyor",
-            candidate.copyright_review_note,
-        )
-        self.assertEqual(candidate.license_code, "UPDATED")
-
-        history = candidate.rights_evidence["previous_reviews"]
-        self.assertEqual(len(history), 1)
-
-        archived_review = history[0]
-
         self.assertEqual(
-            archived_review["copyright_status"],
-            ImageCandidate.CopyrightStatus.APPROVED,
+            ImageCopyrightReview.objects.filter(
+                image_candidate=candidate,
+            ).count(),
+            0,
         )
-        self.assertEqual(
-            archived_review["permission_evidence_url"],
-            "https://example.com/old-permission",
-        )
-        self.assertEqual(
-            archived_review["copyright_review_note"],
-            "Önceki yönetici incelemesi.",
+        self.assertNotIn(
+            "previous_reviews",
+            candidate.rights_evidence,
         )
 
-    def test_previous_license_metadata_snapshot_is_archived(self):
+    def test_reviewed_candidate_update_preserves_previous_review(self):
         persist_wikimedia_candidates(
             self.search_run,
             [self.make_candidate()],
@@ -233,6 +364,14 @@ class CandidatePersisterTests(TestCase):
             search_run=self.search_run,
             provider_image_id="123",
         )
+
+        review = self.create_real_review(
+            candidate,
+            "Önceki telif incelemesi.",
+        )
+
+        original_snapshot = review.metadata_snapshot.copy()
+        original_note = review.review_note
 
         persist_wikimedia_candidates(
             self.search_run,
@@ -245,26 +384,22 @@ class CandidatePersisterTests(TestCase):
         )
 
         candidate.refresh_from_db()
-
-        archived_review = candidate.rights_evidence[
-            "previous_reviews"
-        ][0]
+        review.refresh_from_db()
 
         self.assertEqual(
-            archived_review["metadata_snapshot"],
-            {"LicenseShortName": "CC BY-SA 4.0"},
+            candidate.copyright_status,
+            ImageCandidate.CopyrightStatus.PENDING,
         )
         self.assertEqual(
-            archived_review["provider_evidence"]["metadata_snapshot"],
-            {"LicenseShortName": "CC BY-SA 4.0"},
+            ImageCopyrightReview.objects.filter(
+                image_candidate=candidate,
+            ).count(),
+            1,
         )
+        self.assertEqual(review.metadata_snapshot, original_snapshot)
+        self.assertEqual(review.review_note, original_note)
 
-        self.assertEqual(
-            candidate.rights_evidence["metadata_snapshot"],
-            {"LicenseShortName": "UPDATED"},
-        )
-
-    def test_provider_cannot_overwrite_previous_review_history(self):
+    def test_provider_cannot_overwrite_legacy_review_history(self):
         persist_wikimedia_candidates(
             self.search_run,
             [self.make_candidate()],
@@ -286,7 +421,7 @@ class CandidatePersisterTests(TestCase):
         ]
 
         candidate.rights_evidence["previous_reviews"] = original_history
-        candidate.save()
+        candidate.save(update_fields=["rights_evidence", "updated_at"])
 
         incoming_candidate = self.make_candidate()
         incoming_candidate.rights_evidence["previous_reviews"] = [
@@ -359,7 +494,9 @@ class CandidatePersisterTests(TestCase):
             "reviewer": "admin",
             "note": "Manuel kanıt kaydı",
         }
-        candidate.save()
+        candidate.save(
+            update_fields=["rights_evidence", "updated_at"]
+        )
 
         persist_wikimedia_candidates(
             self.search_run,
@@ -382,15 +519,21 @@ class CandidatePersisterTests(TestCase):
             provider_image_id="123",
         )
 
-        candidate.copyright_status = ImageCandidate.CopyrightStatus.APPROVED
-        candidate.commercial_use_allowed = True
-        candidate.modification_allowed = True
-        candidate.rights_checked_at = timezone.now()
-        candidate.copyright_reviewed_at = timezone.now()
+        review = self.create_real_review(candidate)
+
         candidate.selected_for_use = True
         candidate.image_role = "cover"
         candidate.display_order = 1
-        candidate.save()
+        candidate.save(
+            update_fields=[
+                "selected_for_use",
+                "image_role",
+                "display_order",
+                "updated_at",
+            ]
+        )
+
+        original_snapshot = review.metadata_snapshot.copy()
 
         updated_candidate = WikimediaImageCandidate(
             **{
@@ -405,6 +548,7 @@ class CandidatePersisterTests(TestCase):
         )
 
         candidate.refresh_from_db()
+        review.refresh_from_db()
 
         self.assertEqual(
             candidate.copyright_status,
@@ -416,8 +560,13 @@ class CandidatePersisterTests(TestCase):
         self.assertIsNone(candidate.commercial_use_allowed)
         self.assertIsNone(candidate.modification_allowed)
 
-        history = candidate.rights_evidence["previous_reviews"]
-        self.assertEqual(len(history), 1)
+        self.assertEqual(
+            ImageCopyrightReview.objects.filter(
+                image_candidate=candidate,
+            ).count(),
+            1,
+        )
+        self.assertEqual(review.metadata_snapshot, original_snapshot)
 
     def test_wrong_provider_search_run_is_rejected(self):
         self.search_run.provider = ImageSearchRun.Provider.PIXABAY

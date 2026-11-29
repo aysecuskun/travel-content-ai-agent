@@ -22,6 +22,9 @@ def make_page(
                 "value": '<a href="/wiki/User:Example">Example Photographer</a>'
             },
             "Credit": {"value": "Example Photographer / Wikimedia"},
+            "Attribution": {
+                "value": "Example Photographer, Wikimedia Commons"
+            },
             "LicenseShortName": {"value": "CC BY-SA 4.0"},
             "UsageTerms": {
                 "value": "Creative Commons Attribution-Share Alike 4.0"
@@ -47,11 +50,19 @@ def make_page(
             }
         ],
     }
+
+
 class WikimediaCommonsClientTests(TestCase):
 
     def setUp(self):
         self.session = Mock()
-        self.client = WikimediaCommonsClient(session=self.session)
+        self.client = WikimediaCommonsClient(
+            session=self.session,
+            user_agent=(
+                "TravelContentAIAgent/1.0 "
+                "(automated tests; contact: test@example.com)"
+            ),
+        )
 
     def set_json_response(self, payload):
         response = Mock()
@@ -69,7 +80,14 @@ class WikimediaCommonsClientTests(TestCase):
         candidate = results[0]
 
         self.assertEqual(candidate.provider_image_id, "123")
-        self.assertEqual(candidate.photographer_name, "Example Photographer")
+        self.assertEqual(
+            candidate.photographer_name,
+            "Example Photographer",
+        )
+        self.assertEqual(
+            candidate.attribution_text,
+            "Example Photographer, Wikimedia Commons",
+        )
         self.assertEqual(candidate.license_code, "CC BY-SA 4.0")
         self.assertTrue(candidate.attribution_required)
         self.assertEqual(candidate.width, 1600)
@@ -93,7 +111,8 @@ class WikimediaCommonsClientTests(TestCase):
         self.assertEqual(defaults["rights_holder"], "")
 
     def test_rights_evidence_is_preserved(self):
-        self.set_json_response({"query": {"pages": [make_page()]}})
+        page = make_page()
+        self.set_json_response({"query": {"pages": [page]}})
 
         candidate = self.client.search_images("Galata Tower")[0]
 
@@ -103,6 +122,88 @@ class WikimediaCommonsClientTests(TestCase):
         )
         self.assertIn("metadata_snapshot", candidate.rights_evidence)
         self.assertTrue(candidate.rights_evidence["retrieved_at"])
+
+        snapshot = candidate.rights_evidence["metadata_snapshot"]
+        self.assertEqual(snapshot, page["imageinfo"][0]["extmetadata"])
+
+    def test_credit_is_not_used_as_attribution_text(self):
+        extmetadata = {
+            "Artist": {"value": "Example Photographer"},
+            "Credit": {"value": "Own work"},
+            "LicenseShortName": {"value": "CC BY-SA 4.0"},
+        }
+        self.set_json_response({
+            "query": {
+                "pages": [make_page(extmetadata=extmetadata)]
+            }
+        })
+
+        candidate = self.client.search_images("Galata Tower")[0]
+
+        self.assertEqual(candidate.photographer_name, "Example Photographer")
+        self.assertEqual(candidate.attribution_text, "")
+        self.assertEqual(
+            candidate.rights_evidence["credit_reported_by_provider"],
+            "Own work",
+        )
+
+    def test_attribution_is_read_from_its_own_metadata_field(self):
+        extmetadata = {
+            "Artist": {"value": "Example Photographer"},
+            "Credit": {"value": "Own work"},
+            "Attribution": {
+                "value": "Example Photographer / Wikimedia Commons"
+            },
+        }
+        self.set_json_response({
+            "query": {
+                "pages": [make_page(extmetadata=extmetadata)]
+            }
+        })
+
+        candidate = self.client.search_images("Galata Tower")[0]
+
+        self.assertEqual(
+            candidate.attribution_text,
+            "Example Photographer / Wikimedia Commons",
+        )
+        self.assertEqual(
+            candidate.rights_evidence["attribution_reported_by_provider"],
+            "Example Photographer / Wikimedia Commons",
+        )
+
+    def test_missing_attribution_is_not_invented(self):
+        extmetadata = {
+            "Artist": {"value": "Example Photographer"},
+            "Credit": {"value": "Own work"},
+        }
+        self.set_json_response({
+            "query": {
+                "pages": [make_page(extmetadata=extmetadata)]
+            }
+        })
+
+        candidate = self.client.search_images("Galata Tower")[0]
+
+        self.assertEqual(candidate.photographer_name, "Example Photographer")
+        self.assertEqual(candidate.attribution_text, "")
+
+    def test_html_cleaning_ignores_script_and_style_content(self):
+        raw_html = (
+            "<div>Galata Tower</div>"
+            "<script>alert('unwanted')</script>"
+            "<style>.box { display: none; }</style>"
+            "<p>Historical building</p>"
+        )
+
+        cleaned = WikimediaCommonsClient._clean_text(raw_html)
+
+        self.assertIn("Galata Tower", cleaned)
+        self.assertIn("Historical building", cleaned)
+        self.assertNotIn("script", cleaned)
+        self.assertNotIn("alert", cleaned)
+        self.assertNotIn("display", cleaned)
+        self.assertNotIn("<div>", cleaned)
 
     def test_page_without_imageinfo_is_skipped(self):
         self.set_json_response({
@@ -198,4 +299,7 @@ class WikimediaCommonsClientTests(TestCase):
 
     def test_non_positive_timeout_is_rejected(self):
         with self.assertRaises(ValueError):
-            WikimediaCommonsClient(timeout=0)
+            WikimediaCommonsClient(
+                timeout=0,
+                user_agent="TravelContentAIAgent/1.0 (automated tests)",
+            )

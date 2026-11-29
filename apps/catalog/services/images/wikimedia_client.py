@@ -1,3 +1,4 @@
+
 """Wikimedia Commons API client.
 
 This module discovers image candidates and collects the metadata needed for a
@@ -11,9 +12,14 @@ import html
 import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from typing import Any
 
 import requests
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 
 
 WIKIMEDIA_API_URL = "https://commons.wikimedia.org/w/api.php"
@@ -23,6 +29,35 @@ MAX_RESULTS_PER_REQUEST = 50
 
 class WikimediaClientError(Exception):
     """Raised when Wikimedia Commons cannot return usable search results."""
+
+
+class _VisibleTextParser(HTMLParser):
+    """Extract readable text while ignoring script and style contents."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._ignored_tags: list[str] = []
+
+    def handle_starttag(
+        self,
+        tag: str,
+        attrs: list[tuple[str, str | None]],
+    ) -> None:
+        if tag.lower() in {"script", "style"}:
+            self._ignored_tags.append(tag.lower())
+
+    def handle_endtag(self, tag: str) -> None:
+        normalized_tag = tag.lower()
+
+        if normalized_tag in self._ignored_tags:
+            self._ignored_tags.remove(normalized_tag)
+
+    def handle_data(self, data: str) -> None:
+        if not self._ignored_tags:
+            cleaned = data.strip()
+            if cleaned:
+                self.parts.append(cleaned)
 
 
 @dataclass(frozen=True)
@@ -70,10 +105,7 @@ class WikimediaCommonsClient:
         self,
         *,
         timeout: int = DEFAULT_TIMEOUT,
-        user_agent: str = (
-            "TravelContentAIAgent/1.0 "
-            "(image metadata research; contact: admin@example.com)"
-        ),
+        user_agent: str | None = None,
         session: requests.Session | None = None,
     ) -> None:
         if timeout <= 0:
@@ -81,11 +113,61 @@ class WikimediaCommonsClient:
 
         self.timeout = timeout
         self.session = session or requests.Session()
+
+        resolved_user_agent = (
+            user_agent
+            if user_agent is not None
+            else self._build_user_agent()
+        )
+
+        if not resolved_user_agent.strip():
+            raise WikimediaClientError(
+                "Wikimedia User-Agent boş olamaz."
+            )
+
         self.session.headers.update(
             {
-                "User-Agent": user_agent,
+                "User-Agent": resolved_user_agent,
                 "Accept": "application/json",
             }
+        )
+
+    @staticmethod
+    def _build_user_agent() -> str:
+        """Build a descriptive User-Agent from the configured contact email.
+
+        Live requests are blocked when the contact address is missing or
+        invalid. Tests can inject an explicit User-Agent without requiring
+        production contact settings.
+        """
+        contact_email = getattr(
+            settings,
+            "WIKIMEDIA_CONTACT_EMAIL",
+            "",
+        )
+
+        if not isinstance(contact_email, str):
+            contact_email = ""
+
+        contact_email = contact_email.strip()
+
+        if not contact_email:
+            raise WikimediaClientError(
+                "Wikimedia bağlantısı için WIKIMEDIA_CONTACT_EMAIL "
+                "ayarını .env dosyasında tanımlamalısınız."
+            )
+
+        try:
+            validate_email(contact_email)
+        except ValidationError as exc:
+            raise WikimediaClientError(
+                "WIKIMEDIA_CONTACT_EMAIL geçerli bir e-posta adresi "
+                "olmalıdır."
+            ) from exc
+
+        return (
+            "TravelContentAIAgent/1.0 "
+            f"(image metadata research; contact: {contact_email})"
         )
 
     def search_images(
@@ -128,6 +210,7 @@ class WikimediaCommonsClient:
         pages = payload.get("query", {}).get("pages", [])
 
         candidates: list[WikimediaImageCandidate] = []
+
         for page in pages:
             candidate = self._normalize_page(page)
             if candidate is not None:
@@ -160,8 +243,15 @@ class WikimediaCommonsClient:
 
         if "error" in payload:
             error = payload["error"]
+
+            if not isinstance(error, dict):
+                raise WikimediaClientError(
+                    "Wikimedia Commons beklenmeyen bir API hatası döndürdü."
+                )
+
             code = error.get("code", "unknown")
             info = error.get("info", "Bilinmeyen API hatası")
+
             raise WikimediaClientError(
                 f"Wikimedia Commons API hatası ({code}): {info}"
             )
@@ -173,6 +263,7 @@ class WikimediaCommonsClient:
         page: dict[str, Any],
     ) -> WikimediaImageCandidate | None:
         imageinfo_list = page.get("imageinfo") or []
+
         if not imageinfo_list:
             return None
 
@@ -189,20 +280,45 @@ class WikimediaCommonsClient:
 
         artist = self._metadata_value(extmetadata, "Artist")
         credit = self._metadata_value(extmetadata, "Credit")
-        license_code = self._metadata_value(
-            extmetadata, "LicenseShortName"
+
+        # Attribution is intentionally read from its own metadata field.
+        # Credit may contain generic values such as "Own work" and must not
+        # be treated as an attribution instruction.
+        attribution = self._metadata_value(
+            extmetadata,
+            "Attribution",
         )
+
+        permission = self._metadata_value(
+            extmetadata,
+            "Permission",
+        )
+
+        license_code = self._metadata_value(
+            extmetadata,
+            "LicenseShortName",
+        )
+
         license_name = self._metadata_value(
-            extmetadata, "UsageTerms"
+            extmetadata,
+            "UsageTerms",
         ) or license_code
-        license_url = self._metadata_value(extmetadata, "LicenseUrl")
+
+        license_url = self._metadata_value(
+            extmetadata,
+            "LicenseUrl",
+        )
 
         attribution_required = self._parse_optional_bool(
-            self._metadata_value(extmetadata, "AttributionRequired")
+            self._metadata_value(
+                extmetadata,
+                "AttributionRequired",
+            )
         )
 
         title = page.get("title", "")
         mime_type = imageinfo.get("mime", "")
+
         file_format = (
             mime_type.split("/", 1)[1].lower()
             if "/" in mime_type
@@ -223,11 +339,16 @@ class WikimediaCommonsClient:
             "attribution_required_reported_by_provider": (
                 attribution_required
             ),
+            "artist_reported_by_provider": artist,
+            "credit_reported_by_provider": credit,
+            "attribution_reported_by_provider": attribution,
+            "permission_reported_by_provider": permission,
             "metadata_snapshot": extmetadata,
             "retrieved_at": datetime.now(timezone.utc).isoformat(),
             "review_note": (
                 "Sağlayıcı metaverisi otomatik hukuki onay değildir. "
-                "Hak sahipliği ve lisans koşulları ayrıca doğrulanmalıdır."
+                "Hak sahipliği ve lisans koşulları ayrıca doğrulanmalıdır. "
+                "Credit alanı tek başına atıf metni kabul edilmez."
             ),
         }
 
@@ -243,7 +364,7 @@ class WikimediaCommonsClient:
             license_name=self._clean_text(license_name),
             license_url=license_url,
             attribution_required=attribution_required,
-            attribution_text=self._clean_text(credit),
+            attribution_text=self._clean_text(attribution),
             width=imageinfo.get("width"),
             height=imageinfo.get("height"),
             file_format=file_format,
@@ -257,24 +378,48 @@ class WikimediaCommonsClient:
         key: str,
     ) -> str:
         value = metadata.get(key)
+
         if isinstance(value, dict):
             value = value.get("value", "")
+
         if value is None:
             return ""
+
         return str(value)
 
     @staticmethod
     def _clean_text(value: str) -> str:
-        """Remove HTML markup while preserving readable metadata text."""
-        unescaped = html.unescape(value or "")
-        without_tags = re.sub(r"<[^>]*>", " ", unescaped)
-        return re.sub(r"\s+", " ", without_tags).strip()
+        """Remove HTML markup and non-visible script/style content."""
+        if not value:
+            return ""
+
+        unescaped = html.unescape(str(value))
+
+        parser = _VisibleTextParser()
+
+        try:
+            parser.feed(unescaped)
+            parser.close()
+            visible_text = " ".join(parser.parts)
+        except Exception:
+            # Preserve a safe plain-text fallback if malformed provider HTML
+            # cannot be parsed.
+            visible_text = re.sub(
+                r"<[^>]*>",
+                " ",
+                unescaped,
+            )
+
+        return re.sub(r"\s+", " ", visible_text).strip()
 
     @staticmethod
     def _parse_optional_bool(value: str) -> bool | None:
         normalized = (value or "").strip().lower()
+
         if normalized in {"true", "1", "yes"}:
             return True
+
         if normalized in {"false", "0", "no"}:
             return False
+
         return None

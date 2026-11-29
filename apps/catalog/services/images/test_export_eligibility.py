@@ -1,11 +1,18 @@
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
-from django.utils import timezone
 
 from apps.catalog.models import (
     DiscoveryRun,
     ImageCandidate,
     ImageSearchRun,
+    ImageCopyrightReview,
+)
+from apps.catalog.services.images.copyright_review_service import (
+    review_image_copyright,
+)
+from apps.catalog.services.images.license_policy_evaluation_service import (
+    evaluate_and_record_license_policy,
 )
 
 
@@ -26,7 +33,9 @@ class ImageCandidateExportEligibilityTests(TestCase):
             search_run=search_run,
             provider_image_id="galata-export-001",
             image_url="https://upload.wikimedia.org/example.jpg",
-            source_page_url="https://commons.wikimedia.org/wiki/File:Example.jpg",
+            source_page_url=(
+                "https://commons.wikimedia.org/wiki/File:Example.jpg"
+            ),
             title="Galata Tower",
             license_name="CC BY-SA 4.0",
             license_code="CC BY-SA 4.0",
@@ -35,11 +44,34 @@ class ImageCandidateExportEligibilityTests(TestCase):
             modification_allowed=True,
             attribution_required=True,
             attribution_text="Example Photographer / Wikimedia",
-            copyright_status=ImageCandidate.CopyrightStatus.APPROVED,
-            rights_checked_at=timezone.now(),
-            copyright_reviewed_at=timezone.now(),
             selected_for_use=True,
         )
+
+        user_model = get_user_model()
+        self.reviewer = user_model.objects.create_user(
+            username="copyright-reviewer",
+            password="test-password",
+            is_staff=True,
+            is_active=True,
+        )
+
+        self.create_real_review()
+
+    def create_real_review(self, review_note=None):
+        """Önce politika değerlendirmesi, ardından insan onayı oluşturur."""
+        evaluate_and_record_license_policy(self.candidate)
+
+        review_image_copyright(
+            image_candidate=self.candidate,
+            reviewed_by=self.reviewer,
+            decision=ImageCopyrightReview.Decision.APPROVED,
+            review_note=(
+                review_note
+                or "Telif ve kullanım koşulları doğrulandı."
+            ),
+        )
+
+        self.candidate.refresh_from_db()
 
     def test_fully_reviewed_candidate_is_eligible(self):
         self.assertTrue(self.candidate.is_eligible_for_export)
@@ -62,6 +94,15 @@ class ImageCandidateExportEligibilityTests(TestCase):
         self.assertFalse(self.candidate.is_eligible_for_export)
 
         self.candidate.commercial_use_allowed = False
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_modification_permission_must_be_true(self):
+        self.candidate.modification_allowed = None
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+        self.candidate.modification_allowed = False
 
         self.assertFalse(self.candidate.is_eligible_for_export)
 
@@ -96,13 +137,70 @@ class ImageCandidateExportEligibilityTests(TestCase):
         self.candidate.attribution_required = False
         self.candidate.attribution_text = ""
 
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+        self.create_real_review(
+            review_note=(
+                "Atıf gerektirmeyen lisans koşulları doğrulandı."
+            ),
+        )
+
         self.assertTrue(self.candidate.is_eligible_for_export)
 
     def test_permission_evidence_can_replace_license_details(self):
         self.candidate.license_name = ""
+        self.candidate.license_code = ""
         self.candidate.license_url = ""
         self.candidate.permission_evidence_url = (
             "https://example.com/permission-document"
         )
 
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+        self.create_real_review(
+            review_note="İzin belgesi doğrulandı.",
+        )
+
         self.assertTrue(self.candidate.is_eligible_for_export)
+
+    def test_approved_review_record_is_required(self):
+        self.candidate.copyright_reviews.all().delete()
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_metadata_change_invalidates_previous_approval(self):
+        self.candidate.license_name = "Different license"
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_non_staff_user_cannot_review_image(self):
+        normal_user = get_user_model().objects.create_user(
+            username="normal-user",
+            password="test-password",
+            is_active=True,
+            is_staff=False,
+        )
+
+        with self.assertRaises(Exception):
+            review_image_copyright(
+                image_candidate=self.candidate,
+                reviewed_by=normal_user,
+                decision=ImageCopyrightReview.Decision.APPROVED,
+                review_note="Yetki kontrolü testi.",
+            )
+
+    def test_inactive_staff_user_cannot_review_image(self):
+        inactive_staff = get_user_model().objects.create_user(
+            username="inactive-staff",
+            password="test-password",
+            is_active=False,
+            is_staff=True,
+        )
+
+        with self.assertRaises(Exception):
+            review_image_copyright(
+                image_candidate=self.candidate,
+                reviewed_by=inactive_staff,
+                decision=ImageCopyrightReview.Decision.APPROVED,
+                review_note="Yetki kontrolü testi.",
+            )
