@@ -68,7 +68,7 @@ class ImageLicensePolicyEvaluationServiceTests(TestCase):
         )
         self.assertEqual(
             evaluation.decision,
-            ImageLicensePolicyEvaluation.Decision.REVIEW,
+            ImageLicensePolicyEvaluation.Decision.ACCEPT,
         )
 
     def test_evaluation_stores_policy_information(self):
@@ -77,7 +77,7 @@ class ImageLicensePolicyEvaluationServiceTests(TestCase):
         )
 
         self.assertTrue(evaluation.policy_code)
-        self.assertEqual(evaluation.policy_version, "1.0.0")
+        self.assertEqual(evaluation.policy_version, "1.1.0")
         self.assertIsInstance(evaluation.reasons, list)
         self.assertTrue(evaluation.reasons)
 

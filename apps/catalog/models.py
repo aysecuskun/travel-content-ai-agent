@@ -1351,20 +1351,33 @@ class ImageCandidate(models.Model):
             "rights_evidence": self.rights_evidence,
         }
 
+
+
     @property
     def is_eligible_for_export(self):
         """
-        Güncel ve eşleşen lisans politikası değerlendirmesi ile
-        insan telif onayı olmadan görselin dışa aktarılmasına izin vermez.
+        Determine whether an image can pass the rights/export gate.
 
-        Politika reddi insan onayıyla aşılamaz.
-        Politika kabulü de insan onayının yerine geçmez.
+        Requirements:
+        - The image must be selected.
+        - Explicitly rejected images cannot be exported.
+        - Commercial use and modification must be permitted.
+        - Required attribution must be available.
+        - Source and license/permission information must exist.
+        - The latest policy evaluation must be ACCEPT and current.
+        - The latest rights verification must be ACCEPT and current.
+        - The verification must reference the exact current evidence set.
+        - A previous human rejection cannot be bypassed.
+
+        Individual human copyright approval is not mandatory when
+        automated policy and evidence verification both return ACCEPT.
+        Final content/publication approval remains a separate gate.
         """
 
         if not self.selected_for_use:
             return False
 
-        if self.copyright_status != self.CopyrightStatus.APPROVED:
+        if self.copyright_status == self.CopyrightStatus.REJECTED:
             return False
 
         if self.commercial_use_allowed is not True:
@@ -1373,78 +1386,109 @@ class ImageCandidate(models.Model):
         if self.modification_allowed is not True:
             return False
 
-        if self.attribution_required is None:
-            return False
-
-        if (
-            self.attribution_required is True
-            and not self.attribution_text.strip()
-        ):
+        if self.attribution_required and not self.attribution_text:
             return False
 
         if not self.source_page_url:
             return False
 
-        has_license_evidence = (
-            bool(self.license_name and self.license_url)
-            or bool(self.permission_evidence_url)
+        has_license_evidence = bool(
+            self.license_name and self.license_url
         )
 
-        if not has_license_evidence:
+        has_permission_evidence = bool(
+            self.permission_evidence_url
+        )
+
+        if not has_license_evidence and not has_permission_evidence:
             return False
 
-        if not self.rights_checked_at or not self.copyright_reviewed_at:
+        current_snapshot = self.get_rights_metadata_snapshot()
+
+        latest_copyright_review = (
+            self.copyright_reviews
+            .order_by("-created_at", "-id")
+            .first()
+        )
+
+        if (
+            latest_copyright_review is not None
+            and latest_copyright_review.decision
+            == ImageCopyrightReview.Decision.REJECTED
+        ):
             return False
 
-        # Son insan telif incelemesini kontrol et.
-        latest_review = self.copyright_reviews.order_by(
-            "-created_at",
-            "-pk",
-        ).first()
-
-        if latest_review is None:
+        if (
+            latest_copyright_review is not None
+            and latest_copyright_review.metadata_snapshot
+            != current_snapshot
+        ):
             return False
 
-        if latest_review.decision != ImageCopyrightReview.Decision.APPROVED:
-            return False
-
-        current_metadata = self.get_rights_metadata_snapshot()
-
-        if latest_review.metadata_snapshot != current_metadata:
-            return False
-
-        # Son lisans politika değerlendirmesini kontrol et.
         latest_policy_evaluation = (
-            self.license_policy_evaluations.order_by(
-                "-created_at",
-                "-pk",
-            ).first()
+            self.license_policy_evaluations
+            .order_by("-created_at", "-id")
+            .first()
         )
 
         if latest_policy_evaluation is None:
             return False
 
         if (
-            latest_policy_evaluation.metadata_snapshot
-            != current_metadata
-        ):
-            return False
-
-        # Politika reddi insan onayıyla geçersiz kılınamaz.
-        if (
             latest_policy_evaluation.decision
-            == ImageLicensePolicyEvaluation.Decision.REJECT
+            != ImageLicensePolicyEvaluation.Decision.ACCEPT
         ):
             return False
 
-        # Bilinmeyen veya desteklenmeyen kararlar güvenli biçimde engellenir.
-        if latest_policy_evaluation.decision not in (
-            ImageLicensePolicyEvaluation.Decision.ACCEPT,
-            ImageLicensePolicyEvaluation.Decision.REVIEW,
+        if (
+            latest_policy_evaluation.metadata_snapshot
+            != current_snapshot
+        ):
+            return False
+
+        latest_verification = (
+            self.rights_verifications
+            .order_by("-created_at", "-id")
+            .first()
+        )
+
+        if latest_verification is None:
+            return False
+
+        if (
+            latest_verification.decision
+            != ImageRightsVerification.Decision.ACCEPT
+        ):
+            return False
+
+        if (
+            latest_verification.metadata_snapshot
+            != current_snapshot
+        ):
+            return False
+
+        current_evidence_snapshot = []
+
+        for evidence in self.rights_evidence_records.order_by("id"):
+            current_evidence_snapshot.append({
+                "evidence_id": evidence.pk,
+                "evidence_type": evidence.evidence_type,
+                "source_url": evidence.source_url,
+                "source_name": evidence.source_name,
+                "collection_status": evidence.collection_status,
+                "content_sha256": evidence.content_sha256,
+                "claims": evidence.claims,
+                "collected_at": evidence.collected_at.isoformat(),
+            })
+
+        if (
+            latest_verification.evidence_snapshot
+            != current_evidence_snapshot
         ):
             return False
 
         return True
+
 
     def __str__(self):
         return self.title or self.provider_image_id or self.image_url
@@ -1677,3 +1721,7 @@ class ImageLicensePolicyEvaluation(models.Model):
             f"{self.get_decision_display()} - "
             f"{self.policy_version}"
         )
+from apps.catalog.image_rights_models import (
+    ImageRightsEvidence,
+    ImageRightsVerification,
+)

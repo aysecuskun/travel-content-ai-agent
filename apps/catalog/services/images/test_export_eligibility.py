@@ -7,6 +7,7 @@ from apps.catalog.models import (
     ImageCandidate,
     ImageSearchRun,
     ImageCopyrightReview,
+    ImageLicensePolicyEvaluation,
 )
 from apps.catalog.services.images.copyright_review_service import (
     review_image_copyright,
@@ -58,7 +59,11 @@ class ImageCandidateExportEligibilityTests(TestCase):
         self.create_real_review()
 
     def create_real_review(self, review_note=None):
-        """Önce politika değerlendirmesi, ardından insan onayı oluşturur."""
+        """
+        Politika değerlendirmesi ve insan incelemesi oluşturur.
+
+        İnsan onayı, otomatik hak doğrulamasının yerine geçmez.
+        """
         evaluate_and_record_license_policy(self.candidate)
 
         review_image_copyright(
@@ -67,14 +72,88 @@ class ImageCandidateExportEligibilityTests(TestCase):
             decision=ImageCopyrightReview.Decision.APPROVED,
             review_note=(
                 review_note
-                or "Telif ve kullanım koşulları doğrulandı."
+                or "Telif ve kullanım koşulları incelendi."
             ),
         )
 
         self.candidate.refresh_from_db()
 
-    def test_fully_reviewed_candidate_is_eligible(self):
-        self.assertTrue(self.candidate.is_eligible_for_export)
+    def create_policy_evaluation(self, decision):
+        """
+        Belirli bir politika kararını test etmek için
+        değiştirilemeyen değerlendirme kaydı oluşturur.
+        """
+        return ImageLicensePolicyEvaluation.objects.create(
+            image_candidate=self.candidate,
+            policy_code="cc-by-sa-4.0",
+            policy_version="1.1.0",
+            decision=decision,
+            commercial_use_allowed=True,
+            modification_allowed=True,
+            attribution_required=True,
+            reasons=["Test değerlendirmesi."],
+            metadata_snapshot=(
+                self.candidate.get_rights_metadata_snapshot()
+            ),
+        )
+
+    def test_review_decision_blocks_export_even_with_human_approval(self):
+        """
+        İnsan onayı, REVIEW kararını ACCEPT'e dönüştürmemelidir.
+        """
+        self.candidate.license_name = "CC BY-ND 4.0"
+        self.candidate.license_code = "CC BY-ND 4.0"
+        self.candidate.license_url = (
+            "https://creativecommons.org/licenses/by-nd/4.0/"
+        )
+
+        self.candidate.save(
+            update_fields=[
+                "license_name",
+                "license_code",
+                "license_url",
+            ]
+        )
+
+        self.create_real_review(
+            review_note="ND lisansının kullanım koşulları incelendi.",
+        )
+
+        self.assertEqual(
+            self.candidate.copyright_status,
+            ImageCandidate.CopyrightStatus.APPROVED,
+        )
+
+        latest_policy = (
+            self.candidate.license_policy_evaluations.first()
+        )
+
+        self.assertEqual(
+            latest_policy.decision,
+            ImageLicensePolicyEvaluation.Decision.REVIEW,
+        )
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_accept_policy_without_rights_verification_blocks_export(self):
+        """
+        Politika ACCEPT ve insan onayı tek başına yeterli değildir.
+
+        Güncel ImageRightsVerification ACCEPT kaydı ve kanıt
+        eşleşmesi olmadan görsel dışa aktarılamaz.
+        """
+        self.create_policy_evaluation(
+            ImageLicensePolicyEvaluation.Decision.ACCEPT
+        )
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_reject_policy_decision_blocks_export(self):
+        self.create_policy_evaluation(
+            ImageLicensePolicyEvaluation.Decision.REJECT
+        )
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
 
     def test_unselected_candidate_is_not_eligible(self):
         self.candidate.selected_for_use = False
@@ -141,13 +220,13 @@ class ImageCandidateExportEligibilityTests(TestCase):
 
         self.create_real_review(
             review_note=(
-                "Atıf gerektirmeyen lisans koşulları doğrulandı."
+                "Atıf gerektirmeyen lisans koşulları incelendi."
             ),
         )
 
-        self.assertTrue(self.candidate.is_eligible_for_export)
+        self.assertFalse(self.candidate.is_eligible_for_export)
 
-    def test_permission_evidence_can_replace_license_details(self):
+    def test_permission_evidence_does_not_bypass_review_decision(self):
         self.candidate.license_name = ""
         self.candidate.license_code = ""
         self.candidate.license_url = ""
@@ -158,10 +237,10 @@ class ImageCandidateExportEligibilityTests(TestCase):
         self.assertFalse(self.candidate.is_eligible_for_export)
 
         self.create_real_review(
-            review_note="İzin belgesi doğrulandı.",
+            review_note="İzin belgesi insan tarafından incelendi.",
         )
 
-        self.assertTrue(self.candidate.is_eligible_for_export)
+        self.assertFalse(self.candidate.is_eligible_for_export)
 
     def test_approved_review_record_is_required(self):
         self.candidate.copyright_reviews.all().delete()
@@ -169,6 +248,15 @@ class ImageCandidateExportEligibilityTests(TestCase):
         self.assertFalse(self.candidate.is_eligible_for_export)
 
     def test_metadata_change_invalidates_previous_approval(self):
+        self.candidate.license_name = "Different license"
+
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_metadata_change_invalidates_policy_evaluation(self):
+        self.create_policy_evaluation(
+            ImageLicensePolicyEvaluation.Decision.ACCEPT
+        )
+
         self.candidate.license_name = "Different license"
 
         self.assertFalse(self.candidate.is_eligible_for_export)

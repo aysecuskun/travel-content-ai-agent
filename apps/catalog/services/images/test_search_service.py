@@ -1,6 +1,5 @@
 
-from unittest.mock import Mock
-
+from unittest.mock import Mock, patch
 from django.test import TestCase
 
 from apps.catalog.models import (
@@ -263,3 +262,89 @@ class WikimediaImageSearchServiceTests(TestCase):
             ).count(),
             1,
         )
+
+    @patch(
+        "apps.catalog.services.images.search_service.verify_image_rights"
+    )
+    @patch(
+        "apps.catalog.services.images.search_service.collect_wikimedia_rights_evidence",
+        side_effect=RuntimeError("Evidence collection failed"),
+    )
+    def test_rights_verification_runs_after_collection_failure(
+        self,
+        mock_collect,
+        mock_verify,
+    ):
+        mock_verify.return_value = Mock(
+            pk=42,
+            decision="review",
+        )
+
+        client = self.make_client(
+            candidates=[self.make_candidate()],
+        )
+
+        result = run_wikimedia_image_search(
+            self.search_run,
+            client=client,
+        )
+
+        mock_collect.assert_called_once()
+        mock_verify.assert_called_once()
+
+        rights_result = result["rights_evidence"]
+
+        self.assertEqual(
+            rights_result["failed_collections"],
+            1,
+        )
+        self.assertEqual(
+            rights_result["successful_verifications"],
+            1,
+        )
+        self.assertEqual(
+            rights_result["decisions"]["review"],
+            1,
+        )
+        self.assertEqual(
+            rights_result["verifications"][0]["verification_id"],
+            42,
+        )
+
+    @patch(
+        "apps.catalog.services.images.search_service.verify_image_rights",
+        side_effect=RuntimeError("Verification failed"),
+    )
+    @patch(
+        "apps.catalog.services.images.search_service.collect_wikimedia_rights_evidence",
+        side_effect=RuntimeError("Evidence collection failed"),
+    )
+    def test_verification_failure_does_not_stop_search(
+        self,
+        mock_collect,
+        mock_verify,
+    ):
+        client = self.make_client(
+            candidates=[self.make_candidate()],
+        )
+
+        result = run_wikimedia_image_search(
+            self.search_run,
+            client=client,
+        )
+
+        self.search_run.refresh_from_db()
+
+        self.assertEqual(
+            self.search_run.status,
+            ImageSearchRun.Status.COMPLETED,
+        )
+        self.assertEqual(
+            result["rights_evidence"]["failed_verifications"],
+            1,
+        )
+        self.assertEqual(
+            result["rights_evidence"]["successful_verifications"],
+            0,
+        )
+        mock_verify.assert_called_once()

@@ -30,10 +30,10 @@ class LicensePolicyResult:
         return self.decision == LicenseDecision.ACCEPT
 
 
-POLICY_VERSION = "1.0.0"
+POLICY_VERSION = "1.1.0"
 
 
-# These rules represent known license terms, not proof that a particular
+# These rules describe known license terms, not proof that a particular
 # image is actually distributed under that license.
 LICENSE_RULES = {
     "CC0": {
@@ -193,14 +193,17 @@ def evaluate_license(
     permission_evidence_url="",
 ):
     """
-    Evaluate license terms conservatively.
+    Evaluate license terms against the project's usage policy.
 
-    This function evaluates policy metadata only. It does not verify
-    ownership, source authenticity, license URL contents or permission
-    evidence. It must never be treated as a human copyright approval.
+    ACCEPT means that the known license terms are compatible with the
+    project's intended use. It does not verify whether the image is
+    genuinely distributed under that license.
+
+    Ownership, source authenticity, license URL contents and permission
+    evidence must be evaluated separately by the Copyright Agent.
+    This result must never be treated as final copyright approval.
     """
     normalized_code = normalize_license_code(license_code)
-
     reasons = []
 
     if normalized_code in LICENSE_RULES:
@@ -220,13 +223,40 @@ def evaluate_license(
                 "Lisans görselin değiştirilmesine izin vermiyor."
             )
 
-        if commercial is False or modification is False:
+        if commercial is False:
             decision = LicenseDecision.REJECT
-        else:
+
+        elif normalized_code.startswith("CC BY-ND"):
             decision = LicenseDecision.REVIEW
             reasons.append(
-                "Lisans koşulları uygun görünüyor ancak görselin "
-                "bu lisans altında yayımlandığı ayrıca doğrulanmalıdır."
+                "Lisans ticari kullanıma izin veriyor ancak "
+                "türev eser oluşturulmasına izin vermiyor. "
+                "Görselin kullanım biçimi ayrıca incelenmelidir."
+            )
+
+        else:
+            decision = LicenseDecision.ACCEPT
+            reasons.append(
+                "Lisans koşulları projenin ticari kullanım ve "
+                "değişiklik politikasına uygundur."
+            )
+
+            if attribution:
+                reasons.append(
+                    "Kullanımda lisansın gerektirdiği atıf "
+                    "koşulları yerine getirilmelidir."
+                )
+
+            if normalized_code.startswith("CC BY-SA"):
+                reasons.append(
+                    "Uyarlama veya türev eserlerde ShareAlike "
+                    "koşuluna uyulmalıdır."
+                )
+
+            reasons.append(
+                "Bu karar yalnızca lisans koşullarının "
+                "uygunluğunu gösterir; görselin gerçek lisansı "
+                "Copyright Agent tarafından doğrulanmalıdır."
             )
 
         return LicensePolicyResult(
