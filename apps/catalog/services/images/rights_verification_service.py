@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 
 VERIFIER_NAME = "image_rights_verifier"
-VERIFIER_VERSION = "1.5.1"
+VERIFIER_VERSION = "1.5.2"
 RIGHTS_POLICY_VERSION = "1.2.0"
 
 
@@ -270,21 +270,26 @@ def _is_valid_source_url(value):
 
 
 def _verify_evidence_integrity(evidence):
+    """Verify record integrity without treating failed collection as evidence."""
     failures = []
+    is_collected = evidence.collection_status == "collected"
 
-    if evidence.collection_status == "collected":
-        if not _is_valid_source_url(evidence.source_url):
-            failures.append({
-                "evidence_id": evidence.pk,
-                "reason": "Toplanan kanıtın geçerli kaynak URL'si yok.",
-            })
-
-    if not evidence.content_sha256:
+    if is_collected and not _is_valid_source_url(evidence.source_url):
         failures.append({
             "evidence_id": evidence.pk,
-            "reason": "İçerik hash değeri bulunamadı.",
+            "reason": "Toplanan kanıtın geçerli kaynak URL'si yok.",
         })
-    else:
+
+    # A successful collection must have a content hash.
+    # Failed collection attempts may legitimately have no content snapshot.
+    if is_collected and not evidence.content_sha256:
+        failures.append({
+            "evidence_id": evidence.pk,
+            "reason": "Toplanan kanıtın içerik hash değeri bulunamadı.",
+        })
+
+    # If a content hash exists, verify it regardless of collection status.
+    elif evidence.content_sha256:
         try:
             expected_content_hash = _calculate_sha256(
                 evidence.content_snapshot
@@ -304,6 +309,7 @@ def _verify_evidence_integrity(evidence):
                 "reason": "İçerik hash değeri uyuşmuyor.",
             })
 
+    # Every record, including failed attempts, must have a valid envelope hash.
     if not evidence.evidence_sha256:
         failures.append({
             "evidence_id": evidence.pk,
@@ -823,10 +829,10 @@ def verify_image_rights(image_candidate):
                     _verify_evidence_integrity(evidence)
                 )
 
-                if integrity_valid:
-                    valid_evidence_ids.add(evidence.pk)
-                else:
+                if not integrity_valid:
                     integrity_failures.extend(failures)
+                elif evidence.collection_status == "collected":
+                    valid_evidence_ids.add(evidence.pk)
 
                 evidence_snapshot.append({
                     "evidence_id": evidence.pk,
@@ -838,6 +844,10 @@ def verify_image_rights(image_candidate):
                     "content_sha256": evidence.content_sha256,
                     "evidence_sha256": evidence.evidence_sha256,
                     "integrity_valid": integrity_valid,
+                    "usable_for_verification": (
+                        integrity_valid
+                        and evidence.collection_status == "collected"
+                    ),
                     "claims": _get_claims(evidence),
                     "collected_at": (
                         evidence.collected_at.isoformat()

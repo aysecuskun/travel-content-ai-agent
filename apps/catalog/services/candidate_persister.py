@@ -1,11 +1,9 @@
 
-import json
-
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Literal
+from datetime import date, datetime
+from typing import Any
 
-from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
 
 from apps.catalog.models import (
@@ -21,23 +19,22 @@ from apps.catalog.services.duplicate_matcher import find_duplicate_match
 
 @dataclass
 class CandidatePersistenceResult:
-    """Aday kayıt işleminin sonucunu temsil eder."""
+    """Aday kaydetme işleminin sonucunu temsil eder."""
 
-    status: Literal["created", "matched", "review_required"]
-    catalog_item: CatalogItem | None
-    review: DiscoveryCandidateReview | None
-    evidence_count: int
-    message: str
+    status: str
+    catalog_item: CatalogItem | None = None
+    review: DiscoveryCandidateReview | None = None
+    evidence_count: int = 0
 
 
 ALLOWED_EVIDENCE_FIELDS = {
     "source_result_id",
     "source_type",
+    "evidence_type",
+    "supports_criterion",
     "source_name",
     "source_url",
     "source_title",
-    "evidence_type",
-    "supports_criterion",
     "evidence_text",
     "observed_data",
     "reliability_score",
@@ -46,236 +43,255 @@ ALLOWED_EVIDENCE_FIELDS = {
 }
 
 
-def make_json_safe(value):
-    """Decimal ve datetime gibi değerleri JSON uyumlu hale getirir."""
+def _json_safe(value: Any):
+    """JSONField içinde saklanabilecek değerler üretir."""
 
-    return json.loads(
-        json.dumps(
-            value,
-            cls=DjangoJSONEncoder,
-        )
-    )
+    if isinstance(value, Decimal):
+        return str(value)
 
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
 
-def prepare_evidence(evidence_data):
-    """Kaynak kanıtı verisini kontrol ederek hazırlar."""
+    if isinstance(value, dict):
+        return {
+            str(key): _json_safe(item)
+            for key, item in value.items()
+        }
 
-    if not isinstance(evidence_data, dict):
-        raise TypeError("Her kaynak kanıtı bir sözlük olmalıdır.")
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
 
-    unknown_fields = set(evidence_data) - ALLOWED_EVIDENCE_FIELDS
-
-    if unknown_fields:
-        raise ValueError(
-            f"Desteklenmeyen kanıt alanları: {unknown_fields}"
-        )
-
-    prepared_data = evidence_data.copy()
-
-    if not prepared_data.get("source_name"):
-        raise ValueError("Kaynak adı boş bırakılamaz.")
-
-    source_result_id = prepared_data.get("source_result_id")
-
-    if source_result_id is not None:
-        if (
-            isinstance(source_result_id, bool)
-            or not isinstance(source_result_id, int)
-            or source_result_id <= 0
-        ):
-            raise ValueError("Geçersiz araştırma kaynağı kimliği.")
-
-    prepared_data["observed_data"] = make_json_safe(
-        prepared_data.get("observed_data", {})
-    )
-
-    return prepared_data
+    return value
 
 
-def validate_evidence_sources(discovery_run, evidences):
-    """Kanıtların aynı keşif çalışmasına ait kaynakları kullandığını doğrular."""
 
-    source_ids = {
-        evidence["source_result_id"]
-        for evidence in evidences
-        if evidence.get("source_result_id") is not None
-    }
-
-    if not source_ids:
-        return
-
-    valid_ids = set(
-        DiscoverySourceResult.objects.filter(
-            pk__in=source_ids,
-            discovery_run=discovery_run,
-        ).values_list("pk", flat=True)
-    )
-
-    invalid_ids = source_ids - valid_ids
-
-    if invalid_ids:
-        raise ValueError(
-            "Kanıtlarda bu keşif çalışmasına ait olmayan kaynaklar var: "
-            f"{invalid_ids}"
-        )
-
-
-def save_evidence(discovery_run, catalog_item, evidences):
-    """Kaynak kanıtlarını mevcut katalog kaydına ekler."""
-
-    saved_count = 0
-
-    for evidence_data in evidences:
-        prepared_data = prepare_evidence(evidence_data)
-
-        evidence = DiscoveryEvidence(
-            discovery_run=discovery_run,
-            catalog_item=catalog_item,
-            **prepared_data,
-        )
-
-        evidence.full_clean()
-        evidence.save()
-
-        saved_count += 1
-
-    return saved_count
-
-
-@transaction.atomic
-def persist_candidate(
-    discovery_run: DiscoveryRun,
-    candidate: DiscoveryCandidate,
-    evidences: list[dict],
-) -> CandidatePersistenceResult:
-    """
-    Doğrulanmış adayı mükerrerlik kontrolünden geçirerek kaydeder.
-
-    Sonuçlar:
-    - created: Yeni katalog kaydı oluşturuldu.
-    - matched: Kesin eşleşme bulundu.
-    - review_required: Olası eşleşme yönetici incelemesine bırakıldı.
-    """
-
-    if not isinstance(candidate, DiscoveryCandidate):
-        raise TypeError(
-            "candidate, DiscoveryCandidate nesnesi olmalıdır."
-        )
+def _validate_inputs(discovery_run, candidate, evidences):
+    """Persister girişlerini doğrular."""
 
     if not isinstance(discovery_run, DiscoveryRun):
         raise TypeError(
-            "discovery_run, DiscoveryRun nesnesi olmalıdır."
+            "discovery_run bir DiscoveryRun nesnesi olmalıdır."
         )
 
-    if discovery_run.pk is None:
-        raise ValueError("Keşif çalışması önce kaydedilmelidir.")
+    if not discovery_run.pk:
+        raise ValueError(
+            "Kaydedilmemiş bir DiscoveryRun kullanılamaz."
+        )
+
+    if not isinstance(candidate, DiscoveryCandidate):
+        raise TypeError(
+            "candidate bir DiscoveryCandidate nesnesi olmalıdır."
+        )
+
+    if not isinstance(evidences, (list, tuple)) or not evidences:
+        raise ValueError(
+            "En az bir kaynak kanıtı sağlanmalıdır."
+        )
 
     if (
         discovery_run.item_type != DiscoveryRun.ItemType.ALL
         and discovery_run.item_type != candidate.item_type
     ):
         raise ValueError(
-            "Adayın içerik türü keşif çalışmasının türüyle uyuşmuyor."
+            "Aday türü, keşif çalışmasının türüyle uyuşmuyor."
         )
 
-    if not evidences:
-        raise ValueError(
-            "Adayı kaydetmek için en az bir kaynak kanıtı gereklidir."
-        )
+    for evidence in evidences:
+        if not isinstance(evidence, dict):
+            raise TypeError(
+                "Her kanıt bir dict olmalıdır."
+            )
 
-    prepared_evidences = [
-        prepare_evidence(evidence)
+        unknown_fields = set(evidence) - ALLOWED_EVIDENCE_FIELDS
+
+        if unknown_fields:
+            raise ValueError(
+                "Bilinmeyen kanıt alanları: "
+                + ", ".join(sorted(unknown_fields))
+            )
+
+        source_name = evidence.get("source_name")
+
+        if not isinstance(source_name, str) or not source_name.strip():
+            raise ValueError(
+                "source_name boş olmayan bir metin olmalıdır."
+            )
+
+        source_result_id = evidence.get("source_result_id")
+
+        # Kaynak ilişkisi isteğe bağlıdır.
+        if source_result_id is None:
+            continue
+
+        if (
+            isinstance(source_result_id, bool)
+            or not isinstance(source_result_id, int)
+            or source_result_id <= 0
+        ):
+            raise ValueError(
+                "source_result_id pozitif bir tam sayı olmalıdır."
+            )
+
+        source_exists = DiscoverySourceResult.objects.filter(
+            pk=source_result_id,
+            discovery_run=discovery_run,
+        ).exists()
+
+        if not source_exists:
+            raise ValueError(
+                "Kaynak bulunamadı veya başka bir keşif çalışmasına ait."
+            )
+
+
+
+def _prepare_evidence(discovery_run, catalog_item, evidence_data):
+    """DiscoveryEvidence modelini hazırlar ve doğrular."""
+
+    values = dict(evidence_data)
+
+    # Alan opsiyonel olduğundan bulunmaması hata değildir.
+    source_result_id = values.pop("source_result_id", None)
+
+    evidence = DiscoveryEvidence(
+        discovery_run=discovery_run,
+        catalog_item=catalog_item,
+        source_result_id=source_result_id,
+        **values,
+    )
+
+    evidence.full_clean()
+    return evidence
+
+
+def _save_evidences(discovery_run, catalog_item, evidences):
+    """Kanıtları doğrulayarak kaydeder."""
+
+    saved_count = 0
+
+    for evidence_data in evidences:
+        evidence = _prepare_evidence(
+            discovery_run,
+            catalog_item,
+            evidence_data,
+        )
+        evidence.save()
+        saved_count += 1
+
+    return saved_count
+
+
+def _build_candidate_snapshot(candidate, evidences):
+    """İnceleme için aday ve kanıtların anlık görüntüsünü oluşturur."""
+
+    candidate_data = candidate.model_dump(mode="json")
+
+    candidate_data["evidence"] = [
+        _json_safe(dict(evidence))
         for evidence in evidences
     ]
 
-    validate_evidence_sources(
+    return candidate_data
+
+
+def _create_review(
+    discovery_run,
+    candidate,
+    evidences,
+    match_result,
+):
+    """Muhtemel mükerrer aday için inceleme kaydı oluşturur."""
+
+    confidence = match_result.confidence
+
+    if confidence is None:
+        confidence = Decimal("0")
+
+    confidence = Decimal(str(confidence))
+    confidence = max(
+        Decimal("0"),
+        min(Decimal("100"), confidence),
+    )
+
+    return DiscoveryCandidateReview.objects.create(
+        discovery_run=discovery_run,
+        matched_catalog_item=match_result.matched_item,
+        candidate_snapshot=_build_candidate_snapshot(
+            candidate,
+            evidences,
+        ),
+        match_confidence=confidence,
+        match_reason=str(match_result.reason or ""),
+        status=DiscoveryCandidateReview.Status.PENDING,
+    )
+
+
+@transaction.atomic
+def persist_candidate(discovery_run, candidate, evidences=None):
+    """
+    Keşif adayını katalogda oluşturur, mevcut kayıtla eşleştirir
+    veya insan incelemesine gönderir.
+    """
+
+    _validate_inputs(
         discovery_run,
-        prepared_evidences,
-    )
-
-    catalog_items = CatalogItem.objects.select_for_update().filter(
-        item_type=candidate.item_type,
-    )
-
-    match_result = find_duplicate_match(
         candidate,
-        catalog_items=catalog_items,
+        evidences,
     )
 
-    # 1. Kesin eşleşme bulundu.
-    if (
-        match_result.status
-        == CatalogItem.DuplicateStatus.CONFIRMED_MATCH
-    ):
+    match_result = find_duplicate_match(candidate)
+
+    if match_result.status == CatalogItem.DuplicateStatus.POSSIBLE_MATCH:
+        review = _create_review(
+            discovery_run,
+            candidate,
+            evidences,
+            match_result,
+        )
+
+        return CandidatePersistenceResult(
+            status="review_required",
+            review=review,
+            evidence_count=0,
+        )
+
+    if match_result.status == CatalogItem.DuplicateStatus.CONFIRMED_MATCH:
         matched_item = match_result.matched_item
 
         if matched_item is None:
-            raise RuntimeError(
-                "Kesin eşleşme sonucu var ancak katalog kaydı bulunamadı."
+            raise ValueError(
+                "Kesin eşleşme sonucunda katalog kaydı bulunamadı."
             )
 
-        evidence_count = save_evidence(
+        evidence_count = _save_evidences(
             discovery_run,
             matched_item,
-            prepared_evidences,
+            evidences,
         )
 
         return CandidatePersistenceResult(
             status="matched",
             catalog_item=matched_item,
-            review=None,
             evidence_count=evidence_count,
-            message="Mevcut katalog kaydıyla kesin eşleşme bulundu.",
         )
 
-    # 2. Olası eşleşme bulundu.
-    if (
-        match_result.status
-        == CatalogItem.DuplicateStatus.POSSIBLE_MATCH
-    ):
-        matched_item = match_result.matched_item
-
-        if matched_item is None:
-            raise RuntimeError(
-                "Olası eşleşme sonucu var ancak katalog kaydı bulunamadı."
-            )
-
-        candidate_snapshot = candidate.model_dump(mode="json")
-
-        candidate_snapshot["evidence"] = make_json_safe(
-            prepared_evidences
+    if match_result.status != CatalogItem.DuplicateStatus.NO_MATCH:
+        raise ValueError(
+            "Beklenmeyen mükerrer eşleşme durumu: "
+            f"{match_result.status}"
         )
 
-        review = DiscoveryCandidateReview.objects.create(
-            discovery_run=discovery_run,
-            matched_catalog_item=matched_item,
-            candidate_snapshot=candidate_snapshot,
-            match_confidence=Decimal(
-                str(match_result.confidence)
-            ),
-            match_reason=match_result.reason,
-            status=DiscoveryCandidateReview.Status.PENDING,
-        )
+    candidate_data = candidate.model_dump(mode="python")
 
-        return CandidatePersistenceResult(
-            status="review_required",
-            catalog_item=None,
-            review=review,
-            evidence_count=0,
-            message="Olası eşleşme bulundu. Yönetici incelemesi bekleniyor.",
-        )
-
-    # 3. Eşleşme bulunamadı. Yeni katalog kaydı oluştur.
     catalog_item = CatalogItem(
-        name=candidate.name,
-        alternative_names=candidate.alternative_names,
-        item_type=candidate.item_type,
-        country=candidate.country,
-        city=candidate.city,
-        district=candidate.district or "",
-        latitude=candidate.latitude,
-        longitude=candidate.longitude,
-        discovery_summary=candidate.discovery_summary,
+        name=candidate_data["name"],
+        alternative_names=candidate_data["alternative_names"],
+        item_type=candidate_data["item_type"],
+        country=candidate_data["country"],
+        city=candidate_data["city"],
+        district=candidate_data["district"],
+        latitude=candidate_data["latitude"],
+        longitude=candidate_data["longitude"],
+        discovery_summary=candidate_data["discovery_summary"],
         status=CatalogItem.Status.DISCOVERED,
         duplicate_status=CatalogItem.DuplicateStatus.NO_MATCH,
     )
@@ -283,16 +299,14 @@ def persist_candidate(
     catalog_item.full_clean()
     catalog_item.save()
 
-    evidence_count = save_evidence(
+    evidence_count = _save_evidences(
         discovery_run,
         catalog_item,
-        prepared_evidences,
+        evidences,
     )
 
     return CandidatePersistenceResult(
         status="created",
         catalog_item=catalog_item,
-        review=None,
         evidence_count=evidence_count,
-        message="Yeni katalog kaydı ve kaynak kanıtları oluşturuldu.",
     )

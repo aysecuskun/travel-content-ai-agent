@@ -1,7 +1,7 @@
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
-
+from apps.catalog.services.images.license_policy import POLICY_VERSION
 from apps.catalog.models import (
     DiscoveryRun,
     ImageCandidate,
@@ -86,7 +86,7 @@ class ImageCandidateExportEligibilityTests(TestCase):
         return ImageLicensePolicyEvaluation.objects.create(
             image_candidate=self.candidate,
             policy_code="cc-by-sa-4.0",
-            policy_version="1.1.0",
+            policy_version=POLICY_VERSION,
             decision=decision,
             commercial_use_allowed=True,
             modification_allowed=True,
@@ -292,3 +292,17 @@ class ImageCandidateExportEligibilityTests(TestCase):
                 decision=ImageCopyrightReview.Decision.APPROVED,
                 review_note="Yetki kontrolü testi.",
             )
+def test_old_policy_version_blocks_export(self):
+    ImageLicensePolicyEvaluation.objects.create(
+        image_candidate=self.candidate,
+        policy_code="cc-by-sa-4.0",
+        policy_version="0.0.0",
+        decision=ImageLicensePolicyEvaluation.Decision.ACCEPT,
+        commercial_use_allowed=True,
+        modification_allowed=True,
+        attribution_required=True,
+        reasons=["Eski politika sürümü testi."],
+        metadata_snapshot=self.candidate.get_rights_metadata_snapshot(),
+    )
+
+    self.assertFalse(self.candidate.is_eligible_for_export)

@@ -171,11 +171,11 @@ class WikimediaRightsEvidenceCollectorTests(TestCase):
                     ),
                 }
             ],
-          "creators": [
-    {
-        "name_or_credit": "Test Photographer",
-    }
-],
+            "creators": [
+                {
+                    "name": "Test Photographer",
+                }
+            ],
             "legal_ownership_verified": False,
             "license_validity_verified": False,
             "publication_approved": False,

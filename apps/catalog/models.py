@@ -1351,28 +1351,13 @@ class ImageCandidate(models.Model):
             "rights_evidence": self.rights_evidence,
         }
 
-
-
     @property
     def is_eligible_for_export(self):
         """
-        Determine whether an image can pass the rights/export gate.
-
-        Requirements:
-        - The image must be selected.
-        - Explicitly rejected images cannot be exported.
-        - Commercial use and modification must be permitted.
-        - Required attribution must be available.
-        - Source and license/permission information must exist.
-        - The latest policy evaluation must be ACCEPT and current.
-        - The latest rights verification must be ACCEPT and current.
-        - The verification must reference the exact current evidence set.
-        - A previous human rejection cannot be bypassed.
-
-        Individual human copyright approval is not mandatory when
-        automated policy and evidence verification both return ACCEPT.
-        Final content/publication approval remains a separate gate.
+        Dışa aktarma için güncel politika, insan incelemesi,
+        hak doğrulaması ve kanıt bütünlüğü koşullarını kontrol eder.
         """
+        from apps.catalog.services.images.license_policy import POLICY_VERSION
 
         if not self.selected_for_use:
             return False
@@ -1395,10 +1380,7 @@ class ImageCandidate(models.Model):
         has_license_evidence = bool(
             self.license_name and self.license_url
         )
-
-        has_permission_evidence = bool(
-            self.permission_evidence_url
-        )
+        has_permission_evidence = bool(self.permission_evidence_url)
 
         if not has_license_evidence and not has_permission_evidence:
             return False
@@ -1411,19 +1393,15 @@ class ImageCandidate(models.Model):
             .first()
         )
 
-        if (
-            latest_copyright_review is not None
-            and latest_copyright_review.decision
-            == ImageCopyrightReview.Decision.REJECTED
-        ):
-            return False
+        if latest_copyright_review is not None:
+            if (
+                latest_copyright_review.decision
+                == ImageCopyrightReview.Decision.REJECTED
+            ):
+                return False
 
-        if (
-            latest_copyright_review is not None
-            and latest_copyright_review.metadata_snapshot
-            != current_snapshot
-        ):
-            return False
+            if latest_copyright_review.metadata_snapshot != current_snapshot:
+                return False
 
         latest_policy_evaluation = (
             self.license_policy_evaluations
@@ -1434,16 +1412,16 @@ class ImageCandidate(models.Model):
         if latest_policy_evaluation is None:
             return False
 
+        if latest_policy_evaluation.policy_version != POLICY_VERSION:
+            return False
+
         if (
             latest_policy_evaluation.decision
             != ImageLicensePolicyEvaluation.Decision.ACCEPT
         ):
             return False
 
-        if (
-            latest_policy_evaluation.metadata_snapshot
-            != current_snapshot
-        ):
+        if latest_policy_evaluation.metadata_snapshot != current_snapshot:
             return False
 
         latest_verification = (
@@ -1461,10 +1439,7 @@ class ImageCandidate(models.Model):
         ):
             return False
 
-        if (
-            latest_verification.metadata_snapshot
-            != current_snapshot
-        ):
+        if latest_verification.metadata_snapshot != current_snapshot:
             return False
 
         current_evidence_snapshot = []
@@ -1481,14 +1456,10 @@ class ImageCandidate(models.Model):
                 "collected_at": evidence.collected_at.isoformat(),
             })
 
-        if (
-            latest_verification.evidence_snapshot
-            != current_evidence_snapshot
-        ):
+        if latest_verification.evidence_snapshot != current_evidence_snapshot:
             return False
 
         return True
-
 
     def __str__(self):
         return self.title or self.provider_image_id or self.image_url
