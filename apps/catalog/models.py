@@ -1696,3 +1696,273 @@ from apps.catalog.image_rights_models import (
     ImageRightsEvidence,
     ImageRightsVerification,
 )
+
+
+# ============================================================
+# 11. COPYRIGHT ASSESSMENT
+# ============================================================
+
+class CopyrightAssessment(models.Model):
+    """
+    Copyright Agent tarafından oluşturulan değiştirilemez
+    telif değerlendirme kaydı.
+
+    Bu kayıt insan onayı veya yayın izni değildir.
+    """
+
+    class Recommendation(models.TextChoices):
+        ACCEPT = "ACCEPT", "Uygun görünüyor"
+        REVIEW = "REVIEW", "İnsan incelemesi gerekiyor"
+        REJECT = "REJECT", "Reddedilmesi öneriliyor"
+
+    class RiskLevel(models.TextChoices):
+        LOW = "LOW", "Düşük"
+        MEDIUM = "MEDIUM", "Orta"
+        HIGH = "HIGH", "Yüksek"
+        CRITICAL = "CRITICAL", "Kritik"
+
+    image_candidate = models.ForeignKey(
+        ImageCandidate,
+        on_delete=models.PROTECT,
+        related_name="copyright_assessments",
+        verbose_name="Görsel adayı",
+    )
+
+    preliminary_verification = models.ForeignKey(
+        ImageRightsVerification,
+        on_delete=models.PROTECT,
+        related_name="copyright_assessments",
+        verbose_name="Esas alınan teknik hak doğrulaması",
+    )
+
+    recommendation = models.CharField(
+        max_length=20,
+        choices=Recommendation.choices,
+        verbose_name="Ajan önerisi",
+    )
+
+    risk_level = models.CharField(
+        max_length=20,
+        choices=RiskLevel.choices,
+        verbose_name="Risk seviyesi",
+    )
+
+    review_required = models.BooleanField(
+        default=True,
+        verbose_name="İnsan incelemesi zorunlu mu?",
+    )
+
+    publication_allowed = models.BooleanField(
+        default=False,
+        editable=False,
+        verbose_name="Yayın izni",
+        help_text="Copyright Agent hiçbir koşulda doğrudan yayın izni vermez.",
+    )
+
+    checks = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Kontrol sonuçları",
+    )
+
+    findings = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Tespit edilen bulgular",
+    )
+
+    evidence_ids = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Referans verilen kanıt kimlikleri",
+    )
+
+    metadata_snapshot = models.JSONField(
+        default=dict,
+        verbose_name="Değerlendirme anındaki metadata",
+    )
+
+    evidence_snapshot = models.JSONField(
+        default=list,
+         blank=True,
+        verbose_name="Değerlendirme anındaki kanıt snapshot'ı",
+    )
+
+    agent_name = models.CharField(
+        max_length=100,
+        default="copyright_agent",
+        verbose_name="Ajan adı",
+    )
+
+    agent_version = models.CharField(
+        max_length=30,
+        verbose_name="Ajan sürümü",
+    )
+
+    policy_version = models.CharField(
+        max_length=30,
+        verbose_name="Değerlendirme politikası sürümü",
+    )
+
+    assessment_hash = models.CharField(
+        max_length=64,
+        verbose_name="Değerlendirme SHA-256 özeti",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Değerlendirme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Copyright Agent değerlendirmesi"
+        verbose_name_plural = "Copyright Agent değerlendirmeleri"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["image_candidate", "-created_at"],
+                name="copyright_assessment_idx",
+            ),
+            models.Index(
+                fields=["recommendation", "-created_at"],
+                name="copyright_recommendation_idx",
+            ),
+            models.Index(
+                fields=["risk_level", "-created_at"],
+                name="copyright_risk_level_idx",
+            ),
+        ]
+
+    def clean(self):
+        import re
+        from django.core.exceptions import ValidationError
+
+        if self.publication_allowed is not False:
+            raise ValidationError({
+                "publication_allowed": (
+                    "Copyright Agent doğrudan yayın izni veremez."
+                )
+            })
+
+        if self.review_required is not True:
+            raise ValidationError({
+                "review_required": (
+                    "İlk sürümde insan incelemesi zorunludur."
+                )
+            })
+
+        if (
+            self.recommendation == self.Recommendation.REJECT
+            and not self.findings
+        ):
+            raise ValidationError({
+                "findings": (
+                    "REJECT önerisi en az bir bulgu içermelidir."
+                )
+            })
+
+        if not re.fullmatch(
+            r"[a-fA-F0-9]{64}",
+            self.assessment_hash or "",
+        ):
+            raise ValidationError({
+                "assessment_hash": (
+                    "Geçerli bir SHA-256 değerlendirme özeti gereklidir."
+                )
+            })
+
+        if self.image_candidate_id and self.preliminary_verification_id:
+            verification = self.preliminary_verification
+
+            if verification.image_candidate_id != self.image_candidate_id:
+                raise ValidationError({
+                    "preliminary_verification": (
+                        "Teknik doğrulama başka bir görsel adayına ait."
+                    )
+                })
+
+            if self.metadata_snapshot != verification.metadata_snapshot:
+                raise ValidationError({
+                    "metadata_snapshot": (
+                        "Metadata snapshot teknik doğrulama kaydıyla eşleşmiyor."
+                    )
+                })
+
+            if self.evidence_snapshot != verification.evidence_snapshot:
+                raise ValidationError({
+                    "evidence_snapshot": (
+                        "Evidence snapshot teknik doğrulama kaydıyla eşleşmiyor."
+                    )
+                })
+
+            if not isinstance(self.evidence_snapshot, list):
+                raise ValidationError({
+                    "evidence_snapshot": (
+                        "Kanıt snapshot'ı liste olmalıdır."
+                    )
+                })
+
+            snapshot_ids = {
+                item.get("evidence_id")
+                for item in self.evidence_snapshot
+                if isinstance(item, dict)
+                and isinstance(item.get("evidence_id"), int)
+                and not isinstance(item.get("evidence_id"), bool)
+            }
+
+            if not isinstance(self.evidence_ids, list):
+                raise ValidationError({
+                    "evidence_ids": (
+                        "Kanıt kimlikleri liste olmalıdır."
+                    )
+                })
+
+            if any(
+                not isinstance(item, int)
+                or isinstance(item, bool)
+                or item <= 0
+                for item in self.evidence_ids
+            ):
+                raise ValidationError({
+                    "evidence_ids": (
+                        "Kanıt kimlikleri pozitif tam sayılar olmalıdır."
+                    )
+                })
+
+            if len(self.evidence_ids) != len(set(self.evidence_ids)):
+                raise ValidationError({
+                    "evidence_ids": (
+                        "Tekrarlanan kanıt kimliği bulunamaz."
+                    )
+                })
+
+            if not set(self.evidence_ids).issubset(snapshot_ids):
+                raise ValidationError({
+                    "evidence_ids": (
+                        "Kanıt kimlikleri doğrulama snapshot'ında bulunmalıdır."
+                    )
+                })
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValueError(
+                "CopyrightAssessment kayıtları değiştirilemez."
+            )
+
+        self.publication_allowed = False
+        self.review_required = True
+
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError(
+            "CopyrightAssessment kayıtları silinemez."
+        )
+
+    def __str__(self):
+        return (
+            f"{self.image_candidate} - "
+            f"{self.recommendation} - "
+            f"{self.risk_level}"
+        )
