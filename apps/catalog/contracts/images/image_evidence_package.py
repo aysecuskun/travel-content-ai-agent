@@ -6,7 +6,7 @@ the preliminary rights-verification result to the Copyright Agent.
 
 They do not collect evidence, verify legal rights or make approval decisions.
 """
-
+from typing import Any
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -116,6 +116,7 @@ class EvidenceRecordReference(ContractBase):
     evidence_sha256: str
     integrity_valid: bool
     usable_for_verification: bool
+    claims: dict[str, Any] = Field(default_factory=dict)
 
 
 class EvidenceData(ContractBase):

@@ -204,6 +204,7 @@ def _build_evidence_records(records, snapshot):
 
         references.append(
             EvidenceRecordReference(
+                claims=verification_data["claims"],
                 evidence_id=record.pk,
                 evidence_type=record.evidence_type,
                 source_url=record.source_url or "",
