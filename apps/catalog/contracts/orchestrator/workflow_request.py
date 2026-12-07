@@ -13,8 +13,6 @@ class WorkflowRequest(OrchestratorContractModel):
 
     discovery_run_id: int = Field(gt=0)
 
-    catalog_item_id: int = Field(gt=0)
-
     requested_by: str = Field(min_length=1)
 
     max_iterations: int = Field(default=3, ge=1, le=10)

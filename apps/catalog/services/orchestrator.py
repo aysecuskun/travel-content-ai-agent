@@ -1,0 +1,969 @@
+
+"""Orchestrator Agent.
+
+Coordinates the existing Research, Content, Image, Copyright and
+Quality Agents into one destination content workflow.
+
+The Orchestrator coordinates specialist agents. It does not duplicate
+their business logic, grant publication permission, or automatically
+apply quality feedback as content revisions.
+"""
+
+from uuid import uuid4
+
+from apps.catalog.contracts.orchestrator import (
+    AgentExecutionResult,
+    HumanReviewRequest,
+    WorkflowRequest,
+    WorkflowResult,
+    WorkflowState,
+    WorkflowTransition,
+)
+from apps.catalog.models import (
+    CatalogItem,
+    ContentDraft,
+    DiscoveryRun,
+    ImageSearchRun,
+)
+from apps.catalog.services.copyright_agent import (
+    CopyrightAgent,
+)
+from apps.catalog.services.content_agent import (
+    ContentAgent,
+)
+from apps.catalog.services.images.image_agent import (
+    ImageAgent,
+)
+from apps.catalog.services.quality_agent import (
+    QualityAgent,
+)
+from apps.catalog.services.research.research_agent import (
+    run_research_agent,
+)
+
+
+ORCHESTRATOR_NAME = "orchestrator_agent"
+ORCHESTRATOR_VERSION = "0.2.0"
+
+
+class OrchestratorError(Exception):
+    """Raised when the Orchestrator cannot start a workflow."""
+
+
+class Orchestrator:
+    """Coordinates the specialist agents for a destination workflow."""
+
+    name = ORCHESTRATOR_NAME
+    version = ORCHESTRATOR_VERSION
+
+    def __init__(
+        self,
+        *,
+        research_llm_client=None,
+        content_llm_client=None,
+        image_client=None,
+        max_results=5,
+        search_depth="basic",
+    ):
+        self.research_llm_client = research_llm_client
+        self.content_llm_client = content_llm_client
+        self.image_client = image_client
+        self.max_results = max_results
+        self.search_depth = search_depth
+
+        self.content_agent = ContentAgent()
+        self.image_agent = ImageAgent()
+        self.copyright_agent = CopyrightAgent()
+        self.quality_agent = QualityAgent()
+
+    def run(self, request):
+        """Execute one complete destination workflow."""
+
+        request = self._validate_request(request)
+
+        discovery_run = self._get_discovery_run(
+            request.discovery_run_id
+        )
+
+        workflow_id = str(uuid4())
+
+        state = WorkflowState(
+            workflow_id=workflow_id,
+            status="RUNNING",
+            current_stage="RESEARCH",
+            iteration=0,
+            max_iterations=request.max_iterations,
+        )
+
+        agent_results = []
+        transitions = []
+
+        research_result = self._run_research(
+            discovery_run=discovery_run,
+            workflow_id=workflow_id,
+            iteration=state.iteration,
+            agent_results=agent_results,
+        )
+
+        if research_result is None:
+            state.status = "FAILED"
+            state.last_error = (
+                "Research Agent iş akışını tamamlayamadı."
+            )
+
+            transitions.append(
+                self._transition(
+                    workflow_id,
+                    "RESEARCH",
+                    "COMPLETED",
+                    "ERROR",
+                    state.iteration,
+                    state.last_error,
+                )
+            )
+
+            return WorkflowResult(
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+            )
+
+        transitions.append(
+            self._transition(
+                workflow_id,
+                "RESEARCH",
+                "CONTENT",
+                "AGENT_COMPLETED",
+                state.iteration,
+                "Research Agent tamamlandı.",
+            )
+        )
+
+        state.current_stage = "CONTENT"
+
+        catalog_items = self._collect_catalog_items(
+            research_result
+        )
+
+        if not catalog_items:
+            return self._finish_without_items(
+                discovery_run=discovery_run,
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+            )
+
+        content_drafts = []
+
+        for catalog_item in catalog_items:
+            content_result = self._run_content(
+                discovery_run=discovery_run,
+                catalog_item=catalog_item,
+                workflow_id=workflow_id,
+                iteration=state.iteration,
+                agent_results=agent_results,
+            )
+
+            if content_result is None:
+                continue
+
+            try:
+                draft = ContentDraft.objects.get(
+                    pk=content_result.draft_id,
+                    discovery_run=discovery_run,
+                    catalog_item=catalog_item,
+                )
+
+            except ContentDraft.DoesNotExist:
+                self._record_failure(
+                    agent_results=agent_results,
+                    workflow_id=workflow_id,
+                    agent_name="content_agent",
+                    subject_type="CATALOG_ITEM",
+                    subject_id=catalog_item.pk,
+                    iteration=state.iteration,
+                    error_code="CONTENT_DRAFT_NOT_FOUND",
+                    error_message=(
+                        "Content Agent tarafından döndürülen "
+                        "taslak veritabanında bulunamadı."
+                    ),
+                )
+                continue
+
+            content_drafts.append(draft)
+
+        if not content_drafts:
+            return self._finish_without_drafts(
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+            )
+
+        if request.include_images:
+            transitions.append(
+                self._transition(
+                    workflow_id,
+                    "CONTENT",
+                    "IMAGE",
+                    "AGENT_COMPLETED",
+                    state.iteration,
+                    "İçerik taslakları oluşturuldu.",
+                )
+            )
+
+            state.current_stage = "IMAGE"
+
+            # Image processing is only necessary for items
+            # that have a successfully persisted content draft.
+            for draft in content_drafts:
+                self._run_images_and_copyright(
+                    discovery_run=discovery_run,
+                    catalog_item=draft.catalog_item,
+                    workflow_id=workflow_id,
+                    iteration=state.iteration,
+                    agent_results=agent_results,
+                )
+
+            transitions.append(
+                self._transition(
+                    workflow_id,
+                    "IMAGE",
+                    "COPYRIGHT",
+                    "AGENT_COMPLETED",
+                    state.iteration,
+                    (
+                        "Image Agent işlemleri tamamlandı. "
+                        "Aday sonuçları ayrıca kaydedildi."
+                    ),
+                )
+            )
+
+            state.current_stage = "COPYRIGHT"
+
+            transitions.append(
+                self._transition(
+                    workflow_id,
+                    "COPYRIGHT",
+                    "QUALITY",
+                    "AGENT_COMPLETED",
+                    state.iteration,
+                    (
+                        "Copyright Agent işlemleri tamamlandı. "
+                        "Yayın izni verilmedi."
+                    ),
+                )
+            )
+
+        else:
+            transitions.append(
+                self._transition(
+                    workflow_id,
+                    "CONTENT",
+                    "QUALITY",
+                    "AGENT_COMPLETED",
+                    state.iteration,
+                    "Görsel aşaması istek kapsamında atlandı.",
+                )
+            )
+
+        state.current_stage = "QUALITY"
+
+        quality_requires_review = False
+
+        for draft in content_drafts:
+            quality_result = self._run_quality(
+                discovery_run=discovery_run,
+                draft=draft,
+                workflow_id=workflow_id,
+                iteration=state.iteration,
+                agent_results=agent_results,
+            )
+
+            if quality_result is None:
+                quality_requires_review = True
+                continue
+
+            decision = str(
+                quality_result.decision
+            ).upper()
+
+            if decision != "PASS":
+                quality_requires_review = True
+
+        # Any failed specialist execution must also be visible
+        # in the final human review decision.
+        agent_failures = any(
+            result.status == "FAILED"
+            for result in agent_results
+        )
+
+        if quality_requires_review:
+            review_reason = (
+                "Kalite değerlendirmesinde insan incelemesi "
+                "veya ek işlem gerektiren sonuçlar bulundu. "
+                "Otomatik içerik düzeltmesi yapılmadı."
+            )
+
+        elif agent_failures:
+            review_reason = (
+                "Uzman ajan aşamalarında başarısız işlemler "
+                "bulundu. Sonuçların insan tarafından "
+                "incelenmesi gerekiyor."
+            )
+
+        else:
+            review_reason = (
+                "İçerik taslakları insan incelemesi bekliyor."
+            )
+
+        # ContentDraft records remain pending human review.
+        # A successful quality assessment does not approve publication.
+        human_review = HumanReviewRequest(
+            workflow_id=workflow_id,
+            subject_type="DISCOVERY_RUN",
+            subject_id=str(discovery_run.pk),
+            reason=review_reason,
+        )
+
+        state.status = "WAITING_FOR_REVIEW"
+        state.current_stage = "HUMAN_REVIEW"
+
+        transitions.append(
+            self._transition(
+                workflow_id,
+                "QUALITY",
+                "HUMAN_REVIEW",
+                "AGENT_COMPLETED",
+                state.iteration,
+                review_reason,
+            )
+        )
+
+        return WorkflowResult(
+            state=state,
+            agent_results=agent_results,
+            transitions=transitions,
+            human_review=human_review,
+            publication_allowed=False,
+        )
+
+    @staticmethod
+    def _validate_request(request):
+        """Validate the incoming workflow request."""
+
+        try:
+            if isinstance(request, WorkflowRequest):
+                return request
+
+            return WorkflowRequest.model_validate(request)
+
+        except Exception as exc:
+            raise OrchestratorError(
+                "Geçersiz Orchestrator WorkflowRequest."
+            ) from exc
+
+    @staticmethod
+    def _get_discovery_run(discovery_run_id):
+        """Retrieve the persisted DiscoveryRun."""
+
+        try:
+            return DiscoveryRun.objects.get(
+                pk=discovery_run_id
+            )
+
+        except DiscoveryRun.DoesNotExist as exc:
+            raise OrchestratorError(
+                "Belirtilen DiscoveryRun bulunamadı."
+            ) from exc
+
+    def _run_research(
+        self,
+        *,
+        discovery_run,
+        workflow_id,
+        iteration,
+        agent_results,
+    ):
+        """Execute Research Agent and record its result."""
+
+        subject_name = (
+            discovery_run.name or ""
+        ).strip()
+
+        query_parts = [
+            subject_name,
+            (discovery_run.discovery_goal or "").strip(),
+            (discovery_run.city or "").strip(),
+            (discovery_run.country or "").strip(),
+        ]
+
+        query = " ".join(
+            part for part in query_parts if part
+        ).strip()
+
+        try:
+            result = run_research_agent(
+                discovery_run=discovery_run,
+                query=query,
+                subject_name=subject_name,
+                llm_client=self.research_llm_client,
+                max_results=self.max_results,
+                search_depth=self.search_depth,
+            )
+
+            agent_results.append(
+                AgentExecutionResult(
+                    workflow_id=workflow_id,
+                    agent_name="research_agent",
+                    status="SUCCESS",
+                    subject_type="DISCOVERY_RUN",
+                    subject_id=str(discovery_run.pk),
+                    iteration=iteration,
+                    output={
+                        "discovery_run_id": result.discovery_run_id,
+                        "status": result.status,
+                        "created_item_ids": [
+                            item.pk
+                            for item in result.created_items
+                        ],
+                        "matched_item_ids": [
+                            item.pk
+                            for item in result.matched_items
+                        ],
+                        "candidates_found": result.candidates_found,
+                        "candidates_created": result.candidates_created,
+                        "duplicates_found": result.duplicates_found,
+                        "failed_candidates": result.failed_candidates,
+                        "errors": result.errors,
+                    },
+                )
+            )
+
+            return result
+
+        except Exception as exc:
+            self._record_failure(
+                agent_results=agent_results,
+                workflow_id=workflow_id,
+                agent_name="research_agent",
+                subject_type="DISCOVERY_RUN",
+                subject_id=discovery_run.pk,
+                iteration=iteration,
+                error_code="RESEARCH_AGENT_FAILED",
+                error_message=str(exc),
+            )
+            return None
+
+    @staticmethod
+    def _collect_catalog_items(research_result):
+        """Return unique persisted destination items."""
+
+        items = []
+        seen_ids = set()
+
+        for item in (
+            list(research_result.created_items)
+            + list(research_result.matched_items)
+        ):
+            if not isinstance(item, CatalogItem):
+                continue
+
+            if item.pk is None or item.pk in seen_ids:
+                continue
+
+            if item.item_type != CatalogItem.ItemType.DESTINATION:
+                continue
+
+            seen_ids.add(item.pk)
+            items.append(item)
+
+        return items
+
+    def _run_content(
+        self,
+        *,
+        discovery_run,
+        catalog_item,
+        workflow_id,
+        iteration,
+        agent_results,
+    ):
+        """Generate content for one CatalogItem."""
+
+        try:
+            result = self.content_agent.generate_content(
+                discovery_run=discovery_run,
+                catalog_item=catalog_item,
+                llm_client=self.content_llm_client,
+            )
+
+            agent_results.append(
+                AgentExecutionResult(
+                    workflow_id=workflow_id,
+                    agent_name="content_agent",
+                    status="SUCCESS",
+                    subject_type="CATALOG_ITEM",
+                    subject_id=str(catalog_item.pk),
+                    iteration=iteration,
+                    output={
+                        "catalog_item_id": result.catalog_item_id,
+                        "draft_id": result.draft_id,
+                        "used_source_ids": result.used_source_ids,
+                        "skipped_source_count": (
+                            result.skipped_source_count
+                        ),
+                        "message": result.message,
+                    },
+                )
+            )
+
+            return result
+
+        except Exception as exc:
+            self._record_failure(
+                agent_results=agent_results,
+                workflow_id=workflow_id,
+                agent_name="content_agent",
+                subject_type="CATALOG_ITEM",
+                subject_id=catalog_item.pk,
+                iteration=iteration,
+                error_code="CONTENT_AGENT_FAILED",
+                error_message=str(exc),
+            )
+            return None
+
+    def _run_images_and_copyright(
+        self,
+        *,
+        discovery_run,
+        catalog_item,
+        workflow_id,
+        iteration,
+        agent_results,
+    ):
+        """Run image discovery and copyright assessment."""
+
+        try:
+            search_run = ImageSearchRun.objects.create(
+                discovery_run=discovery_run,
+                catalog_item=catalog_item,
+                provider=ImageSearchRun.Provider.WIKIMEDIA,
+                search_query=self._build_image_query(catalog_item),
+            )
+
+            image_result = self.image_agent.process_search_run(
+                search_run,
+                client=self.image_client,
+                download_images=False,
+            )
+
+        except Exception as exc:
+            self._record_failure(
+                agent_results=agent_results,
+                workflow_id=workflow_id,
+                agent_name="image_agent",
+                subject_type="CATALOG_ITEM",
+                subject_id=catalog_item.pk,
+                iteration=iteration,
+                error_code="IMAGE_AGENT_FAILED",
+                error_message=str(exc),
+            )
+            return
+
+        candidate_results = tuple(
+            getattr(image_result, "candidate_results", ()) or ()
+        )
+
+        successful_candidates = sum(
+            1
+            for candidate in candidate_results
+            if candidate.evidence_package is not None
+        )
+
+        failed_candidates = (
+            len(candidate_results) - successful_candidates
+        )
+
+        image_status = str(
+            image_result.status or ""
+        ).strip().upper()
+
+        explicitly_failed_statuses = {
+            "FAILED",
+            "FAILURE",
+            "ERROR",
+            "CANCELLED",
+            "PARTIAL",
+        }
+
+        image_execution_failed = (
+            image_status in explicitly_failed_statuses
+            or failed_candidates > 0
+        )
+
+        if image_execution_failed:
+            image_execution_status = "FAILED"
+
+            if image_status in explicitly_failed_statuses:
+                error_code = "IMAGE_SEARCH_FAILED"
+                error_message = (
+                    "Image Agent arama durumu: "
+                    f"{image_result.status}"
+                )
+            else:
+                error_code = "IMAGE_CANDIDATE_PROCESSING_FAILED"
+                error_message = (
+                    f"{failed_candidates} görsel adayının "
+                    "kanıt paketi oluşturulamadı."
+                )
+
+        else:
+            image_execution_status = "SUCCESS"
+            error_code = None
+            error_message = None
+
+        image_output = {
+            "search_run_id": image_result.search_run_id,
+            "status": image_result.status,
+            "results_count": image_result.results_count,
+            "created": image_result.created,
+            "updated": image_result.updated,
+            "successful_candidates": successful_candidates,
+            "failed_candidates": failed_candidates,
+            "candidate_ids": [
+                candidate.candidate_id
+                for candidate in candidate_results
+            ],
+        }
+
+        image_execution = AgentExecutionResult(
+            workflow_id=workflow_id,
+            agent_name="image_agent",
+            status=image_execution_status,
+            subject_type="CATALOG_ITEM",
+            subject_id=str(catalog_item.pk),
+            iteration=iteration,
+            output=image_output,
+            error_code=error_code,
+            error_message=error_message,
+        )
+
+        agent_results.append(image_execution)
+
+        # Record every candidate without an evidence package.
+        # An empty error string must not hide a failed candidate.
+        for candidate_result in candidate_results:
+            if candidate_result.evidence_package is None:
+                candidate_error = (
+                    candidate_result.error
+                    or "Aday için kanıt paketi oluşturulamadı."
+                )
+
+                self._record_failure(
+                    agent_results=agent_results,
+                    workflow_id=workflow_id,
+                    agent_name="image_agent",
+                    subject_type="IMAGE_CANDIDATE",
+                    subject_id=candidate_result.candidate_id,
+                    iteration=iteration,
+                    error_code="IMAGE_EVIDENCE_PACKAGE_MISSING",
+                    error_message=candidate_error,
+                )
+                continue
+
+            try:
+                copyright_result = (
+                    self.copyright_agent.process_image_agent_result(
+                        candidate_result
+                    )
+                )
+
+                agent_results.append(
+                    AgentExecutionResult(
+                        workflow_id=workflow_id,
+                        agent_name="copyright_agent",
+                        status="SUCCESS",
+                        subject_type="IMAGE_CANDIDATE",
+                        subject_id=str(
+                            copyright_result.candidate_id
+                        ),
+                        iteration=iteration,
+                        output={
+                            "candidate_id": (
+                                copyright_result.candidate_id
+                            ),
+                            "verification_id": (
+                                copyright_result.verification_id
+                            ),
+                            "assessment_id": (
+                                copyright_result.assessment_id
+                            ),
+                            "recommendation": str(
+                                copyright_result.recommendation
+                            ),
+                            "risk_level": str(
+                                copyright_result.risk_level
+                            ),
+                            "publication_allowed": False,
+                        },
+                    )
+                )
+
+            except Exception as exc:
+                self._record_failure(
+                    agent_results=agent_results,
+                    workflow_id=workflow_id,
+                    agent_name="copyright_agent",
+                    subject_type="IMAGE_CANDIDATE",
+                    subject_id=candidate_result.candidate_id,
+                    iteration=iteration,
+                    error_code="COPYRIGHT_AGENT_FAILED",
+                    error_message=str(exc),
+                )
+
+    def _run_quality(
+        self,
+        *,
+        discovery_run,
+        draft,
+        workflow_id,
+        iteration,
+        agent_results,
+    ):
+        """Assess one ContentDraft using Quality Agent."""
+
+        try:
+            result = self.quality_agent.assess_destination_content(
+                discovery_run,
+                draft,
+                workflow_id=workflow_id,
+                iteration=iteration,
+            )
+
+            assessment = result.assessment
+
+            agent_results.append(
+                AgentExecutionResult(
+                    workflow_id=workflow_id,
+                    agent_name="quality_agent",
+                    status="SUCCESS",
+                    subject_type=result.subject_type,
+                    subject_id=str(result.subject_id),
+                    iteration=iteration,
+                    quality_assessment=assessment,
+                    output={
+                        "workflow_id": result.workflow_id,
+                        "subject_type": result.subject_type,
+                        "subject_id": result.subject_id,
+                        "decision": str(result.decision),
+                        "risk_level": str(result.risk_level),
+                        "agent_name": result.agent_name,
+                        "agent_version": result.agent_version,
+                        "publication_allowed": False,
+                    },
+                )
+            )
+
+            return result
+
+        except Exception as exc:
+            self._record_failure(
+                agent_results=agent_results,
+                workflow_id=workflow_id,
+                agent_name="quality_agent",
+                subject_type="CONTENT_DRAFT",
+                subject_id=draft.pk,
+                iteration=iteration,
+                error_code="QUALITY_AGENT_FAILED",
+                error_message=str(exc),
+            )
+            return None
+
+    @staticmethod
+    def _build_image_query(catalog_item):
+        """Build a conservative image search query."""
+
+        parts = [
+            catalog_item.name,
+            catalog_item.city,
+            catalog_item.country,
+        ]
+
+        return " ".join(
+            part.strip()
+            for part in parts
+            if isinstance(part, str) and part.strip()
+        )[:500]
+
+    @staticmethod
+    def _record_failure(
+        *,
+        agent_results,
+        workflow_id,
+        agent_name,
+        subject_type,
+        subject_id,
+        iteration,
+        error_code,
+        error_message,
+    ):
+        """Append a standardized failed execution result."""
+
+        agent_results.append(
+            AgentExecutionResult(
+                workflow_id=workflow_id,
+                agent_name=agent_name,
+                status="FAILED",
+                subject_type=subject_type,
+                subject_id=str(subject_id),
+                iteration=iteration,
+                error_code=error_code,
+                error_message=(
+                    error_message or "Bilinmeyen hata."
+                ),
+            )
+        )
+
+    @staticmethod
+    def _transition(
+        workflow_id,
+        from_stage,
+        to_stage,
+        reason,
+        iteration,
+        details=None,
+    ):
+        """Create a validated workflow transition."""
+
+        return WorkflowTransition(
+            workflow_id=workflow_id,
+            from_stage=from_stage,
+            to_stage=to_stage,
+            reason=reason,
+            iteration=iteration,
+            details=details,
+        )
+
+    def _finish_without_items(
+        self,
+        *,
+        discovery_run,
+        state,
+        agent_results,
+        transitions,
+    ):
+        """Finish safely when Research returns no CatalogItems."""
+
+        reason = (
+            "Research Agent tamamlandı ancak işlenecek "
+            "bir CatalogItem oluşturulmadı veya eşleştirilmedi."
+        )
+
+        state.status = "WAITING_FOR_REVIEW"
+        state.current_stage = "HUMAN_REVIEW"
+
+        review = HumanReviewRequest(
+            workflow_id=state.workflow_id,
+            subject_type="DISCOVERY_RUN",
+            subject_id=str(discovery_run.pk),
+            reason=reason,
+        )
+
+        transitions.append(
+            self._transition(
+                state.workflow_id,
+                "CONTENT",
+                "HUMAN_REVIEW",
+                "AGENT_COMPLETED",
+                state.iteration,
+                reason,
+            )
+        )
+
+        return WorkflowResult(
+            state=state,
+            agent_results=agent_results,
+            transitions=transitions,
+            human_review=review,
+            publication_allowed=False,
+        )
+
+    def _finish_without_drafts(
+        self,
+        *,
+        state,
+        agent_results,
+        transitions,
+    ):
+        """Finish safely when no content draft was generated."""
+
+        reason = (
+            "Hiçbir katalog kaydı için içerik taslağı "
+            "oluşturulamadı. İnsan incelemesi gerekiyor."
+        )
+
+        state.status = "WAITING_FOR_REVIEW"
+        state.current_stage = "HUMAN_REVIEW"
+
+        discovery_result = next(
+            (
+                result
+                for result in agent_results
+                if result.agent_name == "research_agent"
+            ),
+            None,
+        )
+
+        subject_id = (
+            discovery_result.subject_id
+            if discovery_result is not None
+            else "unknown"
+        )
+
+        review = HumanReviewRequest(
+            workflow_id=state.workflow_id,
+            subject_type="DISCOVERY_RUN",
+            subject_id=str(subject_id),
+            reason=reason,
+        )
+
+        transitions.append(
+            self._transition(
+                state.workflow_id,
+                "CONTENT",
+                "HUMAN_REVIEW",
+                "AGENT_COMPLETED",
+                state.iteration,
+                reason,
+            )
+        )
+
+        return WorkflowResult(
+            state=state,
+            agent_results=agent_results,
+            transitions=transitions,
+            human_review=review,
+            publication_allowed=False,
+        )
+
+
+def run_orchestrator_workflow(
+    request,
+    *,
+    research_llm_client=None,
+    content_llm_client=None,
+    image_client=None,
+    max_results=5,
+    search_depth="basic",
+):
+    """Convenience entry point for running the Orchestrator."""
+
+    orchestrator = Orchestrator(
+        research_llm_client=research_llm_client,
+        content_llm_client=content_llm_client,
+        image_client=image_client,
+        max_results=max_results,
+        search_depth=search_depth,
+    )
+
+    return orchestrator.run(request)

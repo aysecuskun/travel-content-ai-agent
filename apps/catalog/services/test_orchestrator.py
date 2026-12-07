@@ -1,0 +1,378 @@
+
+"""Tests for the Orchestrator Agent."""
+
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import TestCase
+
+from apps.catalog.contracts.orchestrator import AgentExecutionResult
+from apps.catalog.models import (
+    CatalogItem,
+    ContentDraft,
+    DiscoveryRun,
+    ImageSearchRun,
+)
+from apps.catalog.services.orchestrator import (
+    Orchestrator,
+    OrchestratorError,
+)
+
+
+class OrchestratorTests(TestCase):
+    def setUp(self):
+        self.discovery_run = DiscoveryRun.objects.create(
+            name="İstanbul Destinasyonları",
+            item_type=DiscoveryRun.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+            discovery_goal="İstanbul'daki önemli destinasyonları keşfet",
+        )
+
+        self.catalog_item = CatalogItem.objects.create(
+            name="Galata Kulesi",
+            item_type=CatalogItem.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+        )
+
+        self.orchestrator = Orchestrator()
+
+    def build_request(self, **overrides):
+        data = {
+            "discovery_run_id": self.discovery_run.pk,
+            "requested_by": "test",
+            "max_iterations": 3,
+            "include_images": False,
+        }
+        data.update(overrides)
+        return data
+
+    def add_research_success(self, agent_results):
+        agent_results.append(
+            AgentExecutionResult(
+                workflow_id="test-workflow",
+                agent_name="research_agent",
+                status="SUCCESS",
+                subject_type="DISCOVERY_RUN",
+                subject_id=str(self.discovery_run.pk),
+                iteration=0,
+                output={
+                    "discovery_run_id": self.discovery_run.pk,
+                },
+            )
+        )
+
+    def build_research_result(self, items=None):
+        return SimpleNamespace(
+            created_items=items or [],
+            matched_items=[],
+        )
+
+    def test_invalid_request_is_rejected(self):
+        with self.assertRaises(OrchestratorError):
+            self.orchestrator.run(
+                {"requested_by": "test"}
+            )
+
+    def test_missing_discovery_run_is_rejected(self):
+        request = self.build_request(
+            discovery_run_id=999999
+        )
+
+        with self.assertRaises(OrchestratorError):
+            self.orchestrator.run(request)
+
+    @patch.object(
+        Orchestrator,
+        "_run_research",
+        return_value=None,
+    )
+    def test_research_failure_stops_workflow(self, mock_research):
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(result.state.status, "FAILED")
+        self.assertEqual(
+            result.state.current_stage,
+            "RESEARCH",
+        )
+        self.assertIsNotNone(result.state.last_error)
+        self.assertFalse(result.publication_allowed)
+
+        mock_research.assert_called_once()
+
+    @patch.object(
+        Orchestrator,
+        "_run_research",
+    )
+    def test_no_catalog_items_requests_human_review(
+        self,
+        mock_research,
+    ):
+        def research_side_effect(
+            *,
+            discovery_run,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            self.add_research_success(agent_results)
+            return self.build_research_result()
+
+        mock_research.side_effect = research_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertEqual(
+            result.state.current_stage,
+            "HUMAN_REVIEW",
+        )
+        self.assertIsNotNone(result.human_review)
+        self.assertEqual(
+            result.human_review.subject_type,
+            "DISCOVERY_RUN",
+        )
+        self.assertEqual(
+            result.human_review.subject_id,
+            str(self.discovery_run.pk),
+        )
+        self.assertEqual(
+            result.human_review.status,
+            "PENDING",
+        )
+        self.assertFalse(result.publication_allowed)
+
+    @patch.object(
+        Orchestrator,
+        "_run_research",
+    )
+    @patch.object(
+        Orchestrator,
+        "_run_content",
+        return_value=None,
+    )
+    def test_no_content_drafts_requests_human_review(
+        self,
+        mock_content,
+        mock_research,
+    ):
+        def research_side_effect(
+            *,
+            discovery_run,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            self.add_research_success(agent_results)
+            return self.build_research_result(
+                [self.catalog_item]
+            )
+
+        mock_research.side_effect = research_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertEqual(
+            result.state.current_stage,
+            "HUMAN_REVIEW",
+        )
+        self.assertIsNotNone(result.human_review)
+        self.assertEqual(
+            result.human_review.subject_id,
+            str(self.discovery_run.pk),
+        )
+        mock_content.assert_called_once()
+
+    @patch.object(
+        Orchestrator,
+        "_run_research",
+    )
+    @patch.object(
+        Orchestrator,
+        "_run_content",
+    )
+    @patch.object(
+        Orchestrator,
+        "_run_quality",
+        return_value=SimpleNamespace(decision="PASS"),
+    )
+    def test_successful_content_reaches_quality_and_human_review(
+        self,
+        mock_quality,
+        mock_content,
+        mock_research,
+    ):
+        draft = ContentDraft.objects.create(
+            discovery_run=self.discovery_run,
+            catalog_item=self.catalog_item,
+            version=1,
+            story="Galata Kulesi hakkında test taslağı.",
+            status=ContentDraft.Status.PENDING_REVIEW,
+        )
+
+        def research_side_effect(
+            *,
+            discovery_run,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            self.add_research_success(agent_results)
+            return self.build_research_result(
+                [self.catalog_item]
+            )
+
+        def content_side_effect(
+            *,
+            discovery_run,
+            catalog_item,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            agent_results.append(
+                AgentExecutionResult(
+                    workflow_id=workflow_id,
+                    agent_name="content_agent",
+                    status="SUCCESS",
+                    subject_type="CATALOG_ITEM",
+                    subject_id=str(catalog_item.pk),
+                    iteration=iteration,
+                    output={
+                        "catalog_item_id": catalog_item.pk,
+                        "draft_id": draft.pk,
+                    },
+                )
+            )
+
+            return SimpleNamespace(
+                draft_id=draft.pk,
+            )
+
+        mock_research.side_effect = research_side_effect
+        mock_content.side_effect = content_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertEqual(
+            result.state.current_stage,
+            "HUMAN_REVIEW",
+        )
+        self.assertIsNotNone(result.human_review)
+
+        mock_content.assert_called_once()
+        mock_quality.assert_called_once()
+
+        draft.refresh_from_db()
+
+        self.assertEqual(
+            draft.status,
+            ContentDraft.Status.PENDING_REVIEW,
+        )
+        self.assertFalse(result.publication_allowed)
+
+    @patch.object(
+        Orchestrator,
+        "_run_research",
+    )
+    @patch.object(
+        Orchestrator,
+        "_run_content",
+    )
+    @patch.object(
+        Orchestrator,
+        "_run_quality",
+        return_value=SimpleNamespace(decision="PASS"),
+    )
+    def test_images_are_skipped_when_not_requested(
+        self,
+        mock_quality,
+        mock_content,
+        mock_research,
+    ):
+        draft = ContentDraft.objects.create(
+            discovery_run=self.discovery_run,
+            catalog_item=self.catalog_item,
+            version=1,
+            story="Test içeriği.",
+            status=ContentDraft.Status.PENDING_REVIEW,
+        )
+
+        def research_side_effect(
+            *,
+            discovery_run,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            self.add_research_success(agent_results)
+            return self.build_research_result(
+                [self.catalog_item]
+            )
+
+        def content_side_effect(
+            *,
+            discovery_run,
+            catalog_item,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            agent_results.append(
+                AgentExecutionResult(
+                    workflow_id=workflow_id,
+                    agent_name="content_agent",
+                    status="SUCCESS",
+                    subject_type="CATALOG_ITEM",
+                    subject_id=str(catalog_item.pk),
+                    iteration=iteration,
+                    output={"draft_id": draft.pk},
+                )
+            )
+
+            return SimpleNamespace(draft_id=draft.pk)
+
+        mock_research.side_effect = research_side_effect
+        mock_content.side_effect = content_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request(include_images=False)
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertEqual(
+            ImageSearchRun.objects.count(),
+            0,
+        )
+
+        agent_names = {
+            item.agent_name
+            for item in result.agent_results
+        }
+
+        self.assertNotIn("image_agent", agent_names)
+        self.assertNotIn("copyright_agent", agent_names)
+        self.assertFalse(result.publication_allowed)

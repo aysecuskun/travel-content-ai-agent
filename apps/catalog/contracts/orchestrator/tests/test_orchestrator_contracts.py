@@ -24,7 +24,6 @@ class WorkflowRequestContractTests(SimpleTestCase):
     def valid_data(self):
         return {
             "discovery_run_id": 1,
-            "catalog_item_id": 10,
             "requested_by": "admin",
             "max_iterations": 3,
             "include_images": True,
@@ -34,20 +33,13 @@ class WorkflowRequestContractTests(SimpleTestCase):
         request = WorkflowRequest(**self.valid_data())
 
         self.assertEqual(request.discovery_run_id, 1)
-        self.assertEqual(request.catalog_item_id, 10)
+        self.assertEqual(request.requested_by, "admin")
         self.assertEqual(request.max_iterations, 3)
         self.assertTrue(request.include_images)
 
     def test_discovery_run_id_must_be_positive(self):
         data = self.valid_data()
         data["discovery_run_id"] = 0
-
-        with self.assertRaises(ValidationError):
-            WorkflowRequest(**data)
-
-    def test_catalog_item_id_must_be_positive(self):
-        data = self.valid_data()
-        data["catalog_item_id"] = 0
 
         with self.assertRaises(ValidationError):
             WorkflowRequest(**data)
@@ -74,6 +66,11 @@ class WorkflowRequestContractTests(SimpleTestCase):
 
         with self.assertRaises(ValidationError):
             WorkflowRequest(**data)
+
+    def test_catalog_item_id_is_not_required(self):
+        request = WorkflowRequest(**self.valid_data())
+
+        self.assertFalse(hasattr(request, "catalog_item_id"))
 
 
 class WorkflowStateContractTests(SimpleTestCase):

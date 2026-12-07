@@ -1,0 +1,399 @@
+
+"""Integration-oriented tests for Orchestrator Agent."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from django.test import TestCase
+
+from apps.catalog.contracts.orchestrator import AgentExecutionResult
+from apps.catalog.models import (
+    CatalogItem,
+    ContentDraft,
+    DiscoveryRun,
+)
+from apps.catalog.services.orchestrator import Orchestrator
+
+
+class OrchestratorIntegrationTests(TestCase):
+    def setUp(self):
+        self.discovery_run = DiscoveryRun.objects.create(
+            name="İstanbul Destinasyonları",
+            item_type=DiscoveryRun.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+            discovery_goal="İstanbul destinasyonlarını keşfet",
+        )
+
+        self.item_one = CatalogItem.objects.create(
+            name="Galata Kulesi",
+            item_type=CatalogItem.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+        )
+
+        self.item_two = CatalogItem.objects.create(
+            name="Kız Kulesi",
+            item_type=CatalogItem.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+        )
+
+        self.orchestrator = Orchestrator()
+
+    def build_request(self, **overrides):
+        data = {
+            "discovery_run_id": self.discovery_run.pk,
+            "requested_by": "integration-test",
+            "max_iterations": 3,
+            "include_images": False,
+        }
+        data.update(overrides)
+        return data
+
+    def build_research_result(self, items):
+        return SimpleNamespace(
+            created_items=items,
+            matched_items=[],
+        )
+
+    def research_side_effect(
+        self,
+        *,
+        discovery_run,
+        workflow_id,
+        iteration,
+        agent_results,
+    ):
+        agent_results.append(
+            AgentExecutionResult(
+                workflow_id=workflow_id,
+                agent_name="research_agent",
+                status="SUCCESS",
+                subject_type="DISCOVERY_RUN",
+                subject_id=str(discovery_run.pk),
+                iteration=iteration,
+                output={
+                    "discovery_run_id": discovery_run.pk,
+                },
+            )
+        )
+
+        return self.build_research_result(
+            [self.item_one, self.item_two]
+        )
+
+    def create_draft(self, catalog_item):
+        version = (
+            ContentDraft.objects.filter(
+                discovery_run=self.discovery_run
+            ).count()
+            + 1
+        )
+
+        return ContentDraft.objects.create(
+            discovery_run=self.discovery_run,
+            catalog_item=catalog_item,
+            version=version,
+            story=f"{catalog_item.name} test içeriği.",
+            status=ContentDraft.Status.PENDING_REVIEW,
+        )
+
+    def content_side_effect(
+        self,
+        *,
+        discovery_run,
+        catalog_item,
+        workflow_id,
+        iteration,
+        agent_results,
+    ):
+        draft = self.create_draft(catalog_item)
+
+        agent_results.append(
+            AgentExecutionResult(
+                workflow_id=workflow_id,
+                agent_name="content_agent",
+                status="SUCCESS",
+                subject_type="CATALOG_ITEM",
+                subject_id=str(catalog_item.pk),
+                iteration=iteration,
+                output={
+                    "catalog_item_id": catalog_item.pk,
+                    "draft_id": draft.pk,
+                },
+            )
+        )
+
+        return SimpleNamespace(draft_id=draft.pk)
+
+    @patch.object(Orchestrator, "_run_research")
+    @patch.object(Orchestrator, "_run_content")
+    @patch.object(
+        Orchestrator,
+        "_run_quality",
+        return_value=SimpleNamespace(decision="PASS"),
+    )
+    def test_multiple_catalog_items_are_processed(
+        self,
+        mock_quality,
+        mock_content,
+        mock_research,
+    ):
+        mock_research.side_effect = self.research_side_effect
+        mock_content.side_effect = self.content_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(mock_content.call_count, 2)
+        self.assertEqual(mock_quality.call_count, 2)
+
+        self.assertEqual(
+            ContentDraft.objects.filter(
+                discovery_run=self.discovery_run
+            ).count(),
+            2,
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertFalse(result.publication_allowed)
+
+    @patch.object(Orchestrator, "_run_research")
+    @patch.object(Orchestrator, "_run_content")
+    @patch.object(
+        Orchestrator,
+        "_run_quality",
+        return_value=SimpleNamespace(decision="REWORK"),
+    )
+    def test_quality_rework_requests_human_review_without_retry(
+        self,
+        mock_quality,
+        mock_content,
+        mock_research,
+    ):
+        mock_research.side_effect = self.research_side_effect
+        mock_content.side_effect = self.content_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertIsNotNone(result.human_review)
+
+        self.assertIn(
+            "Otomatik içerik düzeltmesi yapılmadı.",
+            result.human_review.reason,
+        )
+
+        # REWORK does not automatically invoke Content Agent again.
+        self.assertEqual(mock_content.call_count, 2)
+        self.assertEqual(mock_quality.call_count, 2)
+
+        self.assertFalse(result.publication_allowed)
+
+    @patch.object(Orchestrator, "_run_research")
+    @patch.object(Orchestrator, "_run_content")
+    @patch.object(
+        Orchestrator,
+        "_run_quality",
+        return_value=None,
+    )
+    def test_quality_failure_keeps_workflow_for_human_review(
+        self,
+        mock_quality,
+        mock_content,
+        mock_research,
+    ):
+        mock_research.side_effect = self.research_side_effect
+        mock_content.side_effect = self.content_side_effect
+
+        result = self.orchestrator.run(
+            self.build_request()
+        )
+
+        self.assertEqual(
+            result.state.status,
+            "WAITING_FOR_REVIEW",
+        )
+        self.assertIsNotNone(result.human_review)
+
+        self.assertIn(
+            "insan incelemesi",
+            result.human_review.reason.lower(),
+        )
+
+        self.assertEqual(mock_quality.call_count, 2)
+        self.assertFalse(result.publication_allowed)
+
+    @patch.object(
+        Orchestrator,
+        "_build_image_query",
+        return_value="Galata Kulesi İstanbul Türkiye",
+    )
+    def test_image_evidence_package_is_passed_to_copyright_agent(
+        self,
+        mock_query,
+    ):
+        evidence_package = object()
+
+        candidate_result = SimpleNamespace(
+            candidate_id=123,
+            verification_id=456,
+            decision="REVIEW",
+            evidence_package=evidence_package,
+            error="",
+        )
+
+        image_result = SimpleNamespace(
+            search_run_id=None,
+            status="completed",
+            results_count=1,
+            created=1,
+            updated=0,
+            candidate_results=(candidate_result,),
+        )
+
+        image_agent_mock = Mock(
+            return_value=image_result
+        )
+
+        self.orchestrator.image_agent.process_search_run = (
+            image_agent_mock
+        )
+
+        copyright_result = SimpleNamespace(
+            candidate_id=123,
+            verification_id=456,
+            assessment_id=789,
+            recommendation="REVIEW",
+            risk_level="MEDIUM",
+        )
+
+        copyright_mock = Mock(
+            return_value=copyright_result
+        )
+
+        self.orchestrator.copyright_agent.process_image_agent_result = (
+            copyright_mock
+        )
+
+        agent_results = []
+
+        self.orchestrator._run_images_and_copyright(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="image-workflow",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        # Verify the actual ImageSearchRun created by the Orchestrator.
+        image_agent_mock.assert_called_once()
+
+        image_call = image_agent_mock.call_args
+        actual_search_run = image_call.args[0]
+
+        self.assertEqual(
+            actual_search_run.discovery_run_id,
+            self.discovery_run.pk,
+        )
+        self.assertEqual(
+            actual_search_run.catalog_item_id,
+            self.item_one.pk,
+        )
+        self.assertEqual(
+            actual_search_run.provider,
+            "wikimedia",
+        )
+        self.assertEqual(
+            actual_search_run.search_query,
+            "Galata Kulesi İstanbul Türkiye",
+        )
+        self.assertIsNone(image_call.kwargs["client"])
+        self.assertFalse(
+            image_call.kwargs["download_images"]
+        )
+
+        copyright_mock.assert_called_once_with(
+            candidate_result
+        )
+
+        copyright_call = copyright_mock.call_args
+
+        self.assertIs(
+            copyright_call.args[0].evidence_package,
+            evidence_package,
+        )
+
+        image_execution = next(
+            item
+            for item in agent_results
+            if item.agent_name == "image_agent"
+        )
+
+        copyright_execution = next(
+            item
+            for item in agent_results
+            if item.agent_name == "copyright_agent"
+        )
+
+        self.assertEqual(image_execution.status, "SUCCESS")
+        self.assertEqual(copyright_execution.status, "SUCCESS")
+        self.assertEqual(
+            copyright_execution.output["assessment_id"],
+            789,
+        )
+        self.assertIs(
+            copyright_execution.output["publication_allowed"],
+            False,
+        )
+
+    @patch.object(
+        Orchestrator,
+        "_build_image_query",
+        return_value="Galata Kulesi İstanbul Türkiye",
+    )
+    def test_image_agent_failure_does_not_call_copyright_agent(
+        self,
+        mock_query,
+    ):
+        self.orchestrator.image_agent.process_search_run = Mock(
+            side_effect=RuntimeError("Wikimedia erişim hatası")
+        )
+
+        self.orchestrator.copyright_agent.process_image_agent_result = (
+            Mock()
+        )
+
+        agent_results = []
+
+        self.orchestrator._run_images_and_copyright(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="image-failure-workflow",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        self.orchestrator.copyright_agent.process_image_agent_result.assert_not_called()
+
+        image_failure = next(
+            item
+            for item in agent_results
+            if item.agent_name == "image_agent"
+        )
+
+        self.assertEqual(image_failure.status, "FAILED")
+        self.assertEqual(
+            image_failure.error_code,
+            "IMAGE_AGENT_FAILED",
+        )
