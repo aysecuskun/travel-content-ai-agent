@@ -9,7 +9,9 @@ from django.db import transaction
 from django.db.models import Max
 
 from apps.catalog.models import (
+    CatalogItem,
     ContentDraft,
+    DiscoveryEvidence,
     DiscoveryRun,
     DiscoverySourceResult,
 )
@@ -40,7 +42,6 @@ ALLOWED_SOURCE_TYPES = {
 # Bu ifadelerden biri bulunduğunda citations boş olabilir.
 INSUFFICIENT_EVIDENCE_PHRASES = (
     "yeterli doğrulanmış bilgi bulunmamaktadır",
-    "yeterli doğrulanmış bilgiye ulaşılamamıştır",
     "yeterli doğrulanmış bilgiye ulaşılamamıştır",
     "yeterli doğrulanmış bilgiye rastlanmamıştır",
     "yeterli doğrulanmış bilgi mevcut değildir",
@@ -120,11 +121,60 @@ def _has_insufficient_evidence_statement(text):
     )
 
 
-def _get_eligible_sources(discovery_run, sources=None):
-    if sources is None:
-        sources = DiscoverySourceResult.objects.filter(
+def _get_catalog_item_source_ids(discovery_run, catalog_item):
+    """
+    Belirli bir katalog kaydına ve keşif çalışmasına
+    bağlanmış ham araştırma kaynaklarının kimliklerini döndürür.
+    """
+
+    return set(
+        DiscoveryEvidence.objects.filter(
             discovery_run=discovery_run,
+            catalog_item=catalog_item,
+            source_result__isnull=False,
+        ).values_list(
+            "source_result_id",
+            flat=True,
+        ).distinct()
+    )
+
+
+def _get_eligible_sources(
+    discovery_run,
+    catalog_item=None,
+    sources=None,
+):
+    """
+    İçerik üretimine uygun kaynakları seçer.
+
+    catalog_item verilmişse yalnızca ilgili katalog kaydına
+    DiscoveryEvidence üzerinden bağlanmış kaynakları kullanır.
+
+    catalog_item verilmemişse eski davranış korunur ve
+    DiscoveryRun kapsamındaki kaynaklar değerlendirilir.
+    """
+
+    if catalog_item is not None:
+        allowed_source_ids = _get_catalog_item_source_ids(
+            discovery_run=discovery_run,
+            catalog_item=catalog_item,
         )
+
+        if not allowed_source_ids:
+            return [], 0
+
+        if sources is None:
+            sources = DiscoverySourceResult.objects.filter(
+                discovery_run=discovery_run,
+                pk__in=allowed_source_ids,
+            )
+    else:
+        if sources is None:
+            sources = DiscoverySourceResult.objects.filter(
+                discovery_run=discovery_run,
+            )
+
+        allowed_source_ids = None
 
     all_sources = list(sources)
 
@@ -132,6 +182,12 @@ def _get_eligible_sources(discovery_run, sources=None):
 
     for source in all_sources:
         if source.discovery_run_id != discovery_run.pk:
+            continue
+
+        if (
+            allowed_source_ids is not None
+            and source.pk not in allowed_source_ids
+        ):
             continue
 
         if source.status != PROCESSED_STATUS:
@@ -329,7 +385,11 @@ JSON yapısı:
 """
 
 
-def _build_user_prompt(discovery_run, selected_sources):
+def _build_user_prompt(
+    discovery_run,
+    selected_sources,
+    catalog_item=None,
+):
     source_blocks = []
 
     for source, content in selected_sources:
@@ -344,10 +404,19 @@ def _build_user_prompt(discovery_run, selected_sources):
             }
         )
 
+    if catalog_item is not None:
+        destination_name = catalog_item.name
+        country = catalog_item.country
+        city = catalog_item.city
+    else:
+        destination_name = discovery_run.name
+        country = discovery_run.country
+        city = discovery_run.city
+
     payload = {
-        "destination": discovery_run.name,
-        "country": discovery_run.country,
-        "city": discovery_run.city,
+        "destination": destination_name,
+        "country": country,
+        "city": city,
         "discovery_goal": discovery_run.discovery_goal,
         "sources": source_blocks,
     }
@@ -488,12 +557,16 @@ def generate_content_draft(
     discovery_run,
     llm_client=None,
     sources=None,
+    catalog_item=None,
 ):
     """
     Generates and saves a content draft for a DiscoveryRun.
 
-    No CatalogItem or DiscoveryEvidence records are created.
-    The generated ContentDraft is submitted for admin review.
+    When catalog_item is provided, source selection is restricted
+    to evidence linked to that exact CatalogItem and DiscoveryRun.
+
+    The generated ContentDraft remains pending admin review.
+    Publication is never authorized by this service.
     """
 
     if not isinstance(discovery_run, DiscoveryRun):
@@ -501,15 +574,43 @@ def generate_content_draft(
             "Geçerli bir DiscoveryRun nesnesi gereklidir."
         )
 
+    if not discovery_run.pk:
+        raise ContentGenerationError(
+            "Kaydedilmemiş bir DiscoveryRun kullanılamaz."
+        )
+
+    if catalog_item is not None:
+        if not isinstance(catalog_item, CatalogItem):
+            raise ContentGenerationError(
+                "catalog_item bir CatalogItem nesnesi olmalıdır."
+            )
+
+        if not catalog_item.pk:
+            raise ContentGenerationError(
+                "Kaydedilmemiş bir CatalogItem kullanılamaz."
+            )
+
+        item_is_linked = DiscoveryEvidence.objects.filter(
+            discovery_run=discovery_run,
+            catalog_item=catalog_item,
+        ).exists()
+
+        if not item_is_linked:
+            raise ContentGenerationError(
+                "Katalog kaydı belirtilen keşif çalışmasıyla "
+                "DiscoveryEvidence üzerinden ilişkili değil."
+            )
+
     selected_sources, skipped_count = _get_eligible_sources(
         discovery_run,
+        catalog_item=catalog_item,
         sources=sources,
     )
 
     if len(selected_sources) < 2:
         raise ContentGenerationError(
             "İçerik üretimi için yeterli sayıda güvenilir kaynak bulunamadı. "
-            "En az iki uygun kaynak gereklidir."
+            "İlgili katalog kaydına bağlı en az iki uygun kaynak gereklidir."
         )
 
     # API istemcisini kaynak kontrollerinden sonra oluştur.
@@ -520,6 +621,7 @@ def generate_content_draft(
     user_prompt = _build_user_prompt(
         discovery_run,
         selected_sources,
+        catalog_item=catalog_item,
     )
 
     try:
@@ -558,6 +660,7 @@ def generate_content_draft(
 
         draft = ContentDraft(
             discovery_run=discovery_run,
+            catalog_item=catalog_item,
             version=latest_version + 1,
             story=content["story"],
             legends=content["legends"],
