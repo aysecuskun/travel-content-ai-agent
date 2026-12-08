@@ -75,7 +75,8 @@ class ResearchSourceQualityTests(TestCase):
 
     def test_missing_or_invalid_reliability_is_not_eligible(self):
         missing = self.make_source("https://missing.example/page")
-        invalid = self.make_source("https://invalid.example/page", "not-a-score")
+        invalid = self.make_source("https://invalid.example/page", "0.700")
+        invalid.reliability_score = "not-a-score"
         self.assertFalse(is_candidate_source_eligible(missing))
         self.assertFalse(is_candidate_source_eligible(invalid))
 
