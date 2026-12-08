@@ -1,6 +1,8 @@
 """Tests for conservative research source eligibility."""
 
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.utils import timezone
@@ -13,6 +15,7 @@ from apps.catalog.services.research.source_evaluator import (
     evaluate_source,
     is_candidate_source_eligible,
 )
+from apps.catalog.services.research.research_pipeline import run_research_pipeline
 
 
 class ResearchSourceQualityTests(TestCase):
@@ -112,3 +115,32 @@ class ResearchSourceQualityTests(TestCase):
         data, source_map = _prepare_source_data([weak, strong])
         self.assertEqual([item["url"] for item in data], [strong.source_url])
         self.assertEqual(set(source_map), {strong.source_url})
+
+    @patch("apps.catalog.services.research.research_pipeline.TavilySearchClient")
+    @patch("apps.catalog.services.research.research_pipeline.collect_sources")
+    def test_extract_is_skipped_for_low_reliability_source(
+        self,
+        mock_collect,
+        mock_tavily_client,
+    ):
+        source = self.make_source(
+            "https://travel-blog.example/galata",
+            "0.500",
+        )
+        mock_collect.return_value = SimpleNamespace(
+            sources=[source],
+            created_count=1,
+            skipped_count=0,
+        )
+
+        result = run_research_pipeline(
+            discovery_run=self.run,
+            query="Galata Tower",
+            subject_name="Galata Tower",
+            max_content_length=5000,
+        )
+
+        self.assertEqual(result.processed_count, 1)
+        self.assertEqual(result.extract_eligible_count, 0)
+        self.assertEqual(result.extract_attempted_count, 0)
+        mock_tavily_client.assert_not_called()
