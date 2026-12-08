@@ -31,7 +31,7 @@ An agent should consume validated outputs from other components instead of repea
 - **Image Agent:** Coordinates image discovery and rights-evidence collection.
 - **Copyright Agent:** Assesses image-rights evidence.
 - **Quality Agent:** Evaluates supported outputs and produces structured findings.
-- **Orchestrator Agent:** Will coordinate the overall workflow. It is not implemented yet.
+- **Orchestrator Agent:** Coordinates specialist-agent execution, workflow state, supported quality-feedback routing, checkpoints, and human-review escalation.
 
 ### 2.2 Evidence Before Decisions
 
@@ -104,7 +104,7 @@ The system also aims to reduce unnecessary API calls by:
 
 ## 3. High-Level Architecture
 
-The following diagram represents the intended target architecture. It includes the Orchestrator Agent, which is planned but has not yet been implemented.
+The following diagram represents the implemented destination workflow at a high level. Optional image processing and human-review gates depend on the request and agent outcomes.
 
 The Discovery Module is a supporting system component, not a sixth specialist agent.
 
@@ -112,7 +112,7 @@ The Discovery Module is a supporting system component, not a sixth specialist ag
 flowchart TD
     USER["Human Operator"]
     DISCOVERY["Discovery Module"]
-    ORCHESTRATOR["Orchestrator Agent<br/>(Planned)"]
+    ORCHESTRATOR["Orchestrator Agent<br/>(Implemented)"]
 
     RESEARCH["Research Agent"]
     CONTENT["Content Agent"]
@@ -145,7 +145,7 @@ flowchart TD
     REVIEW --> OUTPUT
 ```
 
-**Implementation note:** This diagram describes the target coordination model. It does not represent a fully implemented and executable end-to-end workflow. The dashed connection indicates planned integration.
+**Implementation note:** The destination workflow is implemented and covered by integration and end-to-end tests. Candidate Review can pause the workflow; Content-only rework is bounded; stale recovery quarantines records rather than automatically replaying agents. Publication still requires human review.
 
 ## 4. System Components
 
@@ -282,17 +282,17 @@ The Quality Agent does not:
 - Persist overall workflow state
 - Authorize publication
 
-The Quality Agent evaluates and reports. Workflow coordination belongs to the planned Orchestrator.
+The Quality Agent evaluates and reports. Workflow sequencing and supported feedback routing belong to the implemented Orchestrator.
 
 Although quality contracts define additional subject types such as image candidates and workflows, assessment engines for those subject types have not yet been implemented.
 
 ### 4.7 Orchestrator Agent
 
-**Status:** Planned — Not Implemented
+**Status:** Implemented — destination workflow orchestration
 
-The Orchestrator Agent will coordinate specialist agents and manage the overall workflow.
+The Orchestrator coordinates the existing Research, Content, Image, Copyright, and Quality Agents. Specialist agents retain their own domain logic.
 
-Planned responsibilities:
+Implemented responsibilities:
 
 - Determining which agent should execute next
 - Passing validated outputs between agents
@@ -308,15 +308,15 @@ The Orchestrator will not replace specialist agents' internal responsibilities.
 
 For example, it will not independently repeat source reliability evaluation or image-rights evidence verification.
 
-## 5. Intended Workflow
+## 5. Implemented Destination Workflow
 
-The intended workflow is designed as a controlled process with structured feedback.
+The implemented workflow is a controlled process with structured feedback and explicit human-review and publication-safety gates.
 
-The Orchestrator will coordinate execution, while specialist agents will perform their own tasks.
+The Orchestrator coordinates execution, while specialist agents perform their own tasks.
 
-The Quality Agent will evaluate supported outputs and return structured findings.
+The Quality Agent evaluates supported outputs and returns structured findings.
 
-The Orchestrator will interpret those findings and decide whether to continue, request rework, direct the case to human review, or stop the workflow.
+The Orchestrator interprets those findings and decides whether to continue, request supported Content rework, direct the case to human review, or stop the workflow.
 
 ```mermaid
 flowchart TD
@@ -354,7 +354,7 @@ flowchart TD
     APPROVAL -->|Rejected| STOP
 ```
 
-**Implementation note:** This is the intended future workflow. The complete automated coordination and feedback loop have not yet been implemented.
+**Implementation note:** Research, Candidate Review, Content, optional Image/Copyright, Quality, and Human Review are coordinated by the implemented Orchestrator. Only Content-targeted REWORK is automatically supported; unsupported routes are escalated.
 
 The diagram does not imply that every destination must always pass through every agent. Final routing rules will be defined during Orchestrator implementation.
 
@@ -570,26 +570,21 @@ The following table distinguishes implemented components from planned work.
 | Image Agent | Implemented | Image discovery and evidence packaging |
 | Copyright Agent | Implemented | Image-rights evidence assessment |
 | Quality Agent | Implemented | Destination content assessment |
-| Orchestrator Agent | Planned | Workflow coordination |
-| Automated feedback loop | Planned | Quality-driven rework coordination |
+| Orchestrator Agent | Implemented | Durable destination workflow coordination and human-review routing |
+| Quality feedback loop | Partially implemented | Bounded Content-only rework; other routes escalated |
 | Quality assessment for images | Planned | Not implemented |
 | Quality assessment for workflows | Planned | Not implemented |
 | Creator / Photographer Registry | Planned | Creator attribution and visibility |
-| End-to-end orchestrated workflow | Planned | Integration after Orchestrator |
+| End-to-end orchestrated workflow | Implemented | Destination workflow integration and E2E coverage |
 
 ## 13. Future Architecture Considerations
 
 Potential future improvements include:
 
-- Implementing the Orchestrator Agent
-- Defining persistent workflow state
-- Adding controlled retries and iteration limits
-- Connecting structured Quality Agent feedback to targeted rework
 - Expanding quality assessment to additional subject types
 - Introducing creator and photographer attribution records
 - Supporting additional image providers
 - Expanding multilingual and multi-country capabilities
-- Adding comprehensive end-to-end workflow tests
 - Improving observability and cost tracking
 
 These items are future considerations and should not be interpreted as completed functionality.
@@ -602,7 +597,7 @@ Its architecture separates research, generation, image discovery, copyright asse
 
 Deterministic validation, structured contracts, evidence traceability, conservative rights assessment, and human oversight are central design principles.
 
-The next major architectural milestone is the Orchestrator Agent, which will connect the existing specialist capabilities into a controlled and testable workflow.
+The destination Orchestrator now connects the specialist capabilities into a controlled and tested workflow. The current engineering milestone is the final audit, documentation reconciliation, and release preparation.
 
 ---
 
@@ -629,7 +624,7 @@ Bir ajan, diğer bileşenlerin sorumluluklarını tekrar etmek yerine onların d
 - **Image Agent:** Görsel keşfini ve kullanım hakkı kanıtlarının toplanmasını koordine eder.
 - **Copyright Agent:** Görsel kullanım haklarına ilişkin kanıtları değerlendirir.
 - **Quality Agent:** Desteklenen çıktıları değerlendirir ve yapılandırılmış bulgular üretir.
-- **Orchestrator Agent:** Genel iş akışını koordine edecektir. Henüz geliştirilmemiştir.
+- **Orchestrator Agent:** Uzman ajanların çalışmasını, workflow durumunu, desteklenen kalite geri bildirimlerini, checkpoint kayıtlarını ve insan incelemesine yönlendirmeyi koordine eder.
 
 ### 2.2 Kararlardan Önce Kanıt
 
@@ -702,7 +697,7 @@ Sistem ayrıca gereksiz API çağrılarını azaltmayı hedefler:
 
 ## 3. Üst Düzey Mimari
 
-Aşağıdaki diyagram hedeflenen mimariyi göstermektedir. Henüz geliştirilmemiş, planlama aşamasındaki Orchestrator Agent da bu mimaride yer almaktadır.
+Aşağıdaki diyagram geliştirilmiş destinasyon iş akışını üst düzeyde göstermektedir. İsteğe bağlı görsel işleme ve insan incelemesi, isteğe ve ajan sonuçlarına bağlıdır.
 
 Discovery Module, sistemi destekleyen bir modüldür; altıncı bir uzman ajan değildir.
 
@@ -710,7 +705,7 @@ Discovery Module, sistemi destekleyen bir modüldür; altıncı bir uzman ajan d
 flowchart TD
     USER["İnsan Operatör"]
     DISCOVERY["Discovery Module / Keşif Modülü"]
-    ORCHESTRATOR["Orchestrator Agent<br/>(Planlanan)"]
+    ORCHESTRATOR["Orchestrator Agent<br/>(Geliştirildi)"]
 
     RESEARCH["Research Agent"]
     CONTENT["Content Agent"]
@@ -743,7 +738,7 @@ flowchart TD
     REVIEW --> OUTPUT
 ```
 
-**Uygulama notu:** Bu diyagram hedeflenen koordinasyon modelini gösterir. Tamamlanmış ve uçtan uca çalışır durumda bir iş akışını temsil etmez. Kesikli bağlantı planlanan entegrasyonu belirtir.
+**Uygulama notu:** Destinasyon iş akışı geliştirilmiş ve entegrasyon/uçtan uca testlerle doğrulanmıştır. Candidate Review süreci duraklatabilir; Content düzeltmesi sınırlıdır; eski workflow kayıtları ajanları otomatik tekrar çalıştırmak yerine insan incelemesine alınır. Yayın için insan onayı gerekir.
 
 ## 4. Sistem Bileşenleri
 
@@ -880,17 +875,17 @@ Quality Agent aşağıdaki işlemleri yapmaz:
 - Genel iş akışı durumunu kaydetmez
 - Yayın izni vermez
 
-Quality Agent değerlendirme yapar ve rapor üretir. İş akışının koordinasyonu, planlanan Orchestrator'ın sorumluluğundadır.
+Quality Agent değerlendirme yapar ve rapor üretir. İş akışının sıralanması ve desteklenen geri bildirim yönlendirmesi geliştirilmiş Orchestrator'ın sorumluluğundadır.
 
 Quality Agent sözleşmeleri görsel adayları ve iş akışları gibi ek değerlendirme türlerini tanımlasa da bu türler için değerlendirme motorları henüz geliştirilmemiştir.
 
 ### 4.7 Orchestrator Agent — Koordinatör Ajan
 
-**Durum:** Planlandı — Henüz Geliştirilmedi
+**Durum:** Geliştirildi — destinasyon iş akışı koordinasyonu
 
-Orchestrator Agent, uzman ajanları koordine edecek ve genel iş akışını yönetecektir.
+Orchestrator; mevcut Research, Content, Image, Copyright ve Quality ajanlarını koordine eder. Uzman ajanlar kendi alan mantıklarını korur.
 
-Planlanan sorumlulukları:
+Geliştirilen sorumluluklar:
 
 - Sıradaki çalıştırılacak ajanı belirlemek
 - Doğrulanmış çıktıları ajanlar arasında aktarmak
@@ -906,15 +901,15 @@ Orchestrator, uzman ajanların kendi sorumluluklarını devralmayacaktır.
 
 Örneğin, kaynak güvenilirliği değerlendirmesini veya görsel kullanım hakkı kanıtlarının doğrulanmasını bağımsız olarak tekrarlamayacaktır.
 
-## 5. Hedeflenen İş Akışı
+## 5. Geliştirilmiş Destinasyon İş Akışı
 
-Hedeflenen iş akışı, yapılandırılmış geri bildirim içeren kontrollü bir süreç olarak tasarlanmıştır.
+Geliştirilmiş iş akışı, yapılandırılmış geri bildirim ile açık insan incelemesi ve yayın güvenliği kapıları içeren kontrollü bir süreçtir.
 
-Orchestrator yürütme sürecini koordine ederken uzman ajanlar kendi görevlerini yerine getirecektir.
+Orchestrator yürütme sürecini koordine ederken uzman ajanlar kendi görevlerini yerine getirir.
 
-Quality Agent desteklenen çıktıları değerlendirerek yapılandırılmış bulgular üretecektir.
+Quality Agent desteklenen çıktıları değerlendirerek yapılandırılmış bulgular üretir.
 
-Orchestrator bu bulguları yorumlayarak sürecin devam etmesine, yeniden çalışma istenmesine, insan incelemesine yönlendirilmesine veya durdurulmasına karar verecektir.
+Orchestrator bu bulguları yorumlayarak sürecin devam etmesine, desteklenen Content düzeltmesine, insan incelemesine yönlendirilmesine veya durdurulmasına karar verir.
 
 ```mermaid
 flowchart TD
@@ -952,7 +947,7 @@ flowchart TD
     APPROVAL -->|Reddedildi| STOP
 ```
 
-**Uygulama notu:** Bu, gelecekte hedeflenen iş akışıdır. Otomatik koordinasyon ve geri bildirim döngüsünün tamamı henüz geliştirilmemiştir.
+**Uygulama notu:** Research, Candidate Review, Content, isteğe bağlı Image/Copyright, Quality ve Human Review aşamaları geliştirilmiş Orchestrator tarafından koordine edilir. Otomatik olarak yalnızca Content hedefli REWORK desteklenir; desteklenmeyen rotalar insan incelemesine aktarılır.
 
 Diyagram, her destinasyonun mutlaka bütün ajanlardan geçmesi gerektiği anlamına da gelmez. Nihai yönlendirme kuralları Orchestrator geliştirilirken belirlenecektir.
 
@@ -1168,18 +1163,17 @@ Aşağıdaki tablo, geliştirilmiş bileşenlerle planlanan çalışmaları birb
 | Image Agent | Geliştirildi | Görsel keşfi ve kanıt paketi oluşturma |
 | Copyright Agent | Geliştirildi | Görsel kullanım hakkı kanıtlarının değerlendirilmesi |
 | Quality Agent | Geliştirildi | Destinasyon içeriği değerlendirmesi |
-| Orchestrator Agent | Planlandı | İş akışı koordinasyonu |
-| Otomatik geri bildirim döngüsü | Planlandı | Kalite odaklı yeniden çalışma koordinasyonu |
+| Orchestrator Agent | Geliştirildi | Kalıcı destinasyon workflow koordinasyonu ve insan incelemesine yönlendirme |
+| Quality geri bildirim döngüsü | Kısmen geliştirildi | Sınırlı Content-only düzeltmesi; diğer rotalar insan incelemesine aktarılır |
 | Görseller için kalite değerlendirmesi | Planlandı | Henüz geliştirilmedi |
 | İş akışları için kalite değerlendirmesi | Planlandı | Henüz geliştirilmedi |
 | Creator / Photographer Registry | Planlandı | İçerik üreticisi atfı ve görünürlüğü |
-| Orchestrator ile uçtan uca iş akışı | Planlandı | Orchestrator sonrasında entegrasyon |
+| Orchestrator ile uçtan uca iş akışı | Geliştirildi | Destinasyon iş akışı entegrasyonu ve E2E testleri |
 
 ## 13. Gelecek Mimari İyileştirmeleri
 
 Gelecekte ele alınabilecek geliştirmeler:
 
-- Orchestrator Agent'ın geliştirilmesi
 - Kalıcı iş akışı durumunun tanımlanması
 - Kontrollü tekrar ve iterasyon sınırlarının eklenmesi
 - Quality Agent'ın yapılandırılmış geri bildirimlerinin hedefli düzeltme sürecine bağlanması
@@ -1200,4 +1194,4 @@ Mimari; araştırma, içerik üretimi, görsel keşfi, telif hakkı değerlendir
 
 Deterministik doğrulama, yapılandırılmış veri sözleşmeleri, kanıt izlenebilirliği, temkinli kullanım hakkı değerlendirmesi ve insan denetimi temel tasarım ilkeleridir.
 
-Bir sonraki önemli mimari aşama, mevcut uzman ajan yeteneklerini kontrollü ve test edilebilir bir iş akışında birleştirecek olan Orchestrator Agent'ın geliştirilmesidir.
+Destinasyon Orchestrator'ı uzman ajan yeteneklerini kontrollü ve test edilmiş bir iş akışında birleştirmektedir. Mevcut mühendislik aşaması son denetim, dokümantasyon uyumu ve yayına hazırlıktır.
