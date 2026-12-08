@@ -52,7 +52,7 @@ Each invocation creates an `OrchestratorWorkflow` database record containing:
 
 The workflow is checkpointed after Research, at stage boundaries, after each Content execution, after each Image/Copyright item, and after each Quality execution. A process interruption therefore retains the last completed agent results and the last known stage. Candidate-review pauses are persisted as `WAITING_FOR_REVIEW`.
 
-Stale `RUNNING` workflows can be handled through `recover_stale_workflows(stale_before=..., batch_size=...)`. Recovery moves stale records to `WAITING_FOR_REVIEW`, preserves the last checkpoint, and records the stage and reason for human inspection. It deliberately does not replay any agent: an interruption can occur after an external side effect but before its result is saved, so blind replay could create duplicate research runs, image searches, or drafts. This is quarantine, not automatic crash-resume.
+Stale `RUNNING` workflows can be handled through `recover_stale_workflows(stale_before=..., batch_size=...)`. Recovery must only be invoked after confirming that the worker process is no longer active; a long-running but healthy agent call can otherwise look stale. It moves stale records to `WAITING_FOR_REVIEW`, preserves the last checkpoint, and records the stage and reason for human inspection. It deliberately does not replay any agent: an interruption can occur after an external side effect but before its result is saved, so blind replay could create duplicate research runs, image searches, or drafts. This is quarantine, not automatic crash-resume.
 
 ## 4. Candidate Review continuation
 
@@ -164,7 +164,7 @@ Her Orchestrator çalışması veritabanında bir `OrchestratorWorkflow` kaydı 
 
 Research tamamlandığında, aşama sınırlarında, her Content çalışmasından sonra, her Image/Copyright öğesinden sonra ve her Quality değerlendirmesinden sonra workflow checkpoint'i veritabanına yazılır. Böylece süreç kesilirse son tamamlanan ajan sonuçları ve bilinen son aşama korunur. Candidate Review nedeniyle duraklayan workflow `WAITING_FOR_REVIEW` olarak saklanır.
 
-`recover_stale_workflows(stale_before=..., batch_size=...)` ile eski `RUNNING` kayıtları güvenli biçimde `WAITING_FOR_REVIEW` durumuna alınabilir. Son checkpoint korunur ve hangi aşamada kesildiği insan incelemesi için kaydedilir. Bu işlem ajanları otomatik yeniden çalıştırmaz. Çünkü harici bir yan etki gerçekleşip sonucu kaydedilmeden kesinti yaşanmış olabilir; körlemesine tekrar Research, görsel araması veya içerik taslağı kopyaları oluşturabilir. Bu mekanizma otomatik crash-resume değil, güvenli karantinaya almadır.
+Worker sürecinin artık çalışmadığı doğrulandıktan sonra `recover_stale_workflows(stale_before=..., batch_size=...)` ile eski `RUNNING` kayıtları güvenli biçimde `WAITING_FOR_REVIEW` durumuna alınabilir. Uzun süren ancak sağlıklı bir ajan çağrısı da eski görünebileceğinden bu kontrol aktif worker'lar üzerinde çalıştırılmamalıdır. Son checkpoint korunur ve hangi aşamada kesildiği insan incelemesi için kaydedilir. Bu işlem ajanları otomatik yeniden çalıştırmaz. Çünkü harici bir yan etki gerçekleşip sonucu kaydedilmeden kesinti yaşanmış olabilir; körlemesine tekrar Research, görsel araması veya içerik taslağı kopyaları oluşturabilir. Bu mekanizma otomatik crash-resume değil, güvenli karantinaya almadır.
 
 ## 4. Candidate Review sonrasında devam
 
