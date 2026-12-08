@@ -34,6 +34,7 @@ class ResearchAgentTests(TestCase):
             source_url="https://example.com/galata",
             source_title="Galata Tower",
             content="Galata Tower is a historical landmark in Istanbul.",
+            reliability_score="0.800",
             status=DiscoverySourceResult.Status.PROCESSED,
             collected_at=timezone.now(),
         )
