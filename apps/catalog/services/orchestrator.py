@@ -463,7 +463,7 @@ class Orchestrator:
                             workflow_id,
                             "QUALITY",
                             "COMPLETED",
-                            "QUALITY_FAILED",
+                            "ERROR",
                             state.iteration,
                             reason,
                         )
