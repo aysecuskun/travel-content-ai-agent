@@ -1,6 +1,6 @@
 # Orchestrator Agent
 
-**Document Version:** 1.1.0  
+**Document Version:** 1.2.0  
 **Agent Version:** 0.5.0  
 **Status:** Implemented — durable checkpoints, stale-workflow quarantine, candidate-review continuation and bounded Content REWORK  
 **Last Updated:** 2026-12-08
@@ -217,7 +217,7 @@ Orchestrator testleri şu alanları kapsar:
 - tüm incelemeler sonuçlandıktan sonra devam;
 - başka bir DiscoveryRun'a ait devam isteğinin reddedilmesi;
 - devam sırasında Research Agent'ın yeniden çalıştırılmaması;
-- ContentDraft durumunun inceleme bekliyor olarak kalması.
+- ContentDraft durumunun inceleme bekliyor olarak kalması;\n- kaynak toplama sınırından aday/kanıt kayıtlarına, içerik üretimine ve deterministik kalite değerlendirmesine kadar gerçek ajanlarla çalışan uçtan uca senaryo.
 
 Odaklı testler:
 
