@@ -1,5 +1,11 @@
 
-"""Orchestrator Agent.
+"""Legacy Orchestrator Agent prototype.
+
+DEPRECATED: New workflow code must import Orchestrator from
+``apps.catalog.services.orchestrator``. This older prototype predates
+persisted workflow checkpoints, Candidate Review continuation, and the
+current bounded quality-routing behavior. It is retained temporarily only
+for migration/reference purposes; do not use it for new executions.
 
 Coordinates the travel content workflow across specialist agents.
 
