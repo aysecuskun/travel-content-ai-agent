@@ -1,8 +1,8 @@
 # Orchestrator Agent
 
 **Document Version:** 1.1.0  
-**Agent Version:** 0.4.0  
-**Status:** Implemented — durable workflows, candidate-review continuation and bounded Content REWORK  
+**Agent Version:** 0.5.0  
+**Status:** Implemented — durable checkpoints, stale-workflow quarantine, candidate-review continuation and bounded Content REWORK  
 **Last Updated:** 2026-12-08
 
 ---
@@ -50,7 +50,9 @@ Each invocation creates an `OrchestratorWorkflow` database record containing:
 - human-review request and last error;
 - start, update and finish timestamps.
 
-The workflow snapshot is saved when the run reaches a return state. Candidate-review pauses are persisted as `WAITING_FOR_REVIEW`.
+The workflow is checkpointed after Research, at stage boundaries, after each Content execution, after each Image/Copyright item, and after each Quality execution. A process interruption therefore retains the last completed agent results and the last known stage. Candidate-review pauses are persisted as `WAITING_FOR_REVIEW`.
+
+Stale `RUNNING` workflows can be handled through `recover_stale_workflows(stale_before=..., batch_size=...)`. Recovery moves stale records to `WAITING_FOR_REVIEW`, preserves the last checkpoint, and records the stage and reason for human inspection. It deliberately does not replay any agent: an interruption can occur after an external side effect but before its result is saved, so blind replay could create duplicate research runs, image searches, or drafts. This is quarantine, not automatic crash-resume.
 
 ## 4. Candidate Review continuation
 
@@ -104,7 +106,7 @@ The Orchestrator test suite covers:
 Run the focused tests:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery
 ```
 
 Then run the full catalog suite:
@@ -160,7 +162,9 @@ Her Orchestrator çalışması veritabanında bir `OrchestratorWorkflow` kaydı 
 - insan inceleme isteği ve son hata;
 - başlangıç, güncelleme ve bitiş zamanları.
 
-İş akışı bir sonuç durumuna ulaştığında snapshot veritabanına yazılır. Candidate Review nedeniyle duraklayan workflow `WAITING_FOR_REVIEW` olarak saklanır.
+Research tamamlandığında, aşama sınırlarında, her Content çalışmasından sonra, her Image/Copyright öğesinden sonra ve her Quality değerlendirmesinden sonra workflow checkpoint'i veritabanına yazılır. Böylece süreç kesilirse son tamamlanan ajan sonuçları ve bilinen son aşama korunur. Candidate Review nedeniyle duraklayan workflow `WAITING_FOR_REVIEW` olarak saklanır.
+
+`recover_stale_workflows(stale_before=..., batch_size=...)` ile eski `RUNNING` kayıtları güvenli biçimde `WAITING_FOR_REVIEW` durumuna alınabilir. Son checkpoint korunur ve hangi aşamada kesildiği insan incelemesi için kaydedilir. Bu işlem ajanları otomatik yeniden çalıştırmaz. Çünkü harici bir yan etki gerçekleşip sonucu kaydedilmeden kesinti yaşanmış olabilir; körlemesine tekrar Research, görsel araması veya içerik taslağı kopyaları oluşturabilir. Bu mekanizma otomatik crash-resume değil, güvenli karantinaya almadır.
 
 ## 4. Candidate Review sonrasında devam
 
@@ -207,7 +211,8 @@ Orchestrator testleri şu alanları kapsar:
 - birden fazla CatalogItem ve uzman ajan hataları;
 - Image kanıt paketinin Copyright Agent'a aktarılması;
 - PENDING Candidate Review durumunda sonraki ajanların durdurulması;
-- kalıcı workflow snapshot kaydı;
+- her ajan aşamasından sonra kalıcı checkpoint kaydı;
+- yarım kalan RUNNING workflow kayıtlarının güvenli biçimde insan incelemesine alınması ve otomatik tekrar çalıştırılmaması;
 - incelemeler beklerken devam isteğinin reddedilmesi;
 - tüm incelemeler sonuçlandıktan sonra devam;
 - başka bir DiscoveryRun'a ait devam isteğinin reddedilmesi;
