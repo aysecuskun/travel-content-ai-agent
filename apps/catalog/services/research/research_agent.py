@@ -28,6 +28,9 @@ from apps.catalog.services.research.openai_client import (
 from apps.catalog.services.research.research_pipeline import (
     run_research_pipeline,
 )
+from apps.catalog.services.research.source_evaluator import (
+    is_candidate_source_eligible,
+)
 
 
 RESEARCH_AGENT_NAME = "research_agent"
@@ -161,10 +164,7 @@ def _has_candidate_eligible_sources(sources):
     """Check whether candidate generation has usable source material."""
 
     return any(
-        source.status == DiscoverySourceResult.Status.PROCESSED
-        and isinstance(source.content, str)
-        and bool(source.content.strip())
-        and bool(source.source_url)
+        is_candidate_source_eligible(source)
         for source in sources
     )
 
