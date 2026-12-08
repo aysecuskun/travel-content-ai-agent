@@ -1,7 +1,7 @@
 # Orchestrator Agent
 
 **Document Version:** 1.1.0  
-**Agent Version:** 0.3.0  
+**Agent Version:** 0.4.0  
 **Status:** Implemented — candidate-review continuation and durable workflow snapshots  
 **Last Updated:** 2026-12-08
 
@@ -72,11 +72,13 @@ A workflow paused for another reason, such as an empty research result or a fina
 
 The Quality Agent assessment is translated through `decide_quality_outcome`. The resulting action, human-review requirement, routes and directives are included in the persisted Quality Agent execution output.
 
-Current safety behavior is conservative:
-- PASS still proceeds to Human Review; it does not approve publication.
-- REVIEW and FAIL remain visible for human review/escalation.
-- REWORK feedback routes are recorded as structured instructions, but are not automatically executed as content revisions.
-- The workflow does not loop or retry Content Agent automatically. The iteration fields and routing contracts are groundwork for a separately tested revision policy.
+Current behavior:
+- PASS proceeds to Human Review; it does not approve publication.
+- REVIEW proceeds to Human Review.
+- FAIL stops the workflow, records a failed terminal state and requests human review.
+- REWORK routes targeting only Content Agent are executed with the structured feedback included in the generation prompt. The new draft is persisted as a new version and reassessed by Quality Agent.
+- Rework is bounded by max_iterations. When the limit is reached, the workflow is escalated to Human Review.
+- Routes targeting Research or other unsupported agents are not blindly replayed; they are escalated to Human Review. Research Agent is a one-shot discovery operation and is not rerun as a correction shortcut.
 
 ## 6. Human review and publication safety
 
@@ -100,7 +102,7 @@ The Orchestrator test suite covers:
 Run the focused tests:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
 ```
 
 Then run the full catalog suite:
@@ -182,12 +184,14 @@ Boş araştırma sonucu veya son içerik incelemesi gibi başka bir nedenle bekl
 
 Quality Agent değerlendirmesi `decide_quality_outcome` üzerinden Orchestrator kararına çevrilir. Karar aksiyonu, insan incelemesi gereksinimi, rotalar ve direktifler Quality Agent çalışma çıktısına kaydedilir.
 
-Mevcut güvenli davranış:
+Güncel davranış:
 
-- PASS sonucu da Human Review aşamasına gider; yayın onayı değildir.
-- REVIEW ve FAIL sonuçları insan incelemesi/escalation için görünür kalır.
-- REWORK rotaları yapılandırılmış talimatlar olarak kaydedilir; otomatik içerik düzeltmesi çalıştırılmaz.
-- Content Agent otomatik döngüyle yeniden çağrılmaz. Yineleme alanları ve routing sözleşmeleri, ayrıca test edilecek bir düzeltme politikasının temelidir.
+- PASS sonucu Human Review aşamasına gider; yayın onayı değildir.
+- REVIEW sonucu Human Review aşamasına gider.
+- FAIL iş akışını durdurur, başarısız terminal durumunu kaydeder ve insan incelemesi ister.
+- Yalnızca Content Agent'ı hedefleyen REWORK rotaları yapılandırılmış geri bildirimle çalıştırılır. Yeni taslak yeni bir sürüm olarak kaydedilir ve Quality Agent tarafından yeniden değerlendirilir.
+- Yeniden çalışma max_iterations ile sınırlandırılır. Sınır dolduğunda süreç Human Review aşamasına bırakılır.
+- Research veya henüz desteklenmeyen diğer ajanları hedefleyen rotalar körlemesine yeniden çalıştırılmaz; Human Review aşamasına aktarılır. Research Agent tek seferlik keşif yaptığı için düzeltme amacıyla tekrar başlatılmaz.
 
 ## 6. İnsan incelemesi ve yayın güvenliği
 
