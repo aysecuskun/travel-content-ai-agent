@@ -16,7 +16,7 @@ from apps.catalog.services.content_generator import (
 
 
 CONTENT_AGENT_NAME = "content_agent"
-CONTENT_AGENT_VERSION = "0.1.0"
+CONTENT_AGENT_VERSION = "0.2.0"
 
 
 class ContentAgentError(Exception):
