@@ -317,8 +317,8 @@ def _validate_evidence(item, source):
         "observed_data": {
             "criterion_score": float(criterion_score),
         },
-        "reliability_score": float(reliability),
-        "evidence_confidence": float(confidence),
+        "reliability_score": reliability,
+        "evidence_confidence": confidence,
         "collected_at": source.collected_at,
     }
 
