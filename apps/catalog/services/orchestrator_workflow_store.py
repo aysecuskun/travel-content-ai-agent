@@ -1,6 +1,7 @@
 """Persistence helpers for durable Orchestrator workflow state."""
 
 from django.utils import timezone
+from django.db import transaction
 
 from apps.catalog.models import OrchestratorWorkflow
 
@@ -60,3 +61,64 @@ def persist_workflow_result(
     )
 
     return workflow_record
+
+
+
+def recover_stale_workflows(*, stale_before, batch_size=100):
+    """Move stale RUNNING workflows to human review without replaying agents.
+
+    A worker may have stopped after an external side effect but before its
+    result was checkpointed. Replaying such a stage automatically could
+    duplicate discovery, image searches, or generated drafts. Recovery
+    therefore quarantines stale executions for explicit human inspection.
+    """
+
+    if stale_before is None:
+        raise ValueError("stale_before is required.")
+
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1.")
+
+    recovered_ids = []
+
+    with transaction.atomic():
+        records = list(
+            OrchestratorWorkflow.objects.select_for_update()
+            .filter(
+                status=OrchestratorWorkflow.Status.RUNNING,
+                updated_at__lt=stale_before,
+            )
+            .order_by("updated_at")[:batch_size]
+        )
+
+        for record in records:
+            reason = (
+                "Workflow beklenenden uzun süredir RUNNING durumunda. "
+                f"Son kayıtlı aşama: {record.current_stage}. "
+                "Harici işlemlerin tamamlanıp tamamlanmadığı kesin "
+                "olarak belirlenemediğinden ajanlar otomatik yeniden "
+                "çalıştırılmadı. İnsan incelemesi gerekiyor."
+            )
+            record.status = OrchestratorWorkflow.Status.WAITING_FOR_REVIEW
+            record.current_stage = "HUMAN_REVIEW"
+            record.human_review = {
+                "workflow_id": str(record.workflow_id),
+                "subject_type": "DISCOVERY_RUN",
+                "subject_id": str(record.discovery_run_id),
+                "reason": reason,
+            }
+            record.last_error = reason
+            record.finished_at = None
+            record.save(
+                update_fields=[
+                    "status",
+                    "current_stage",
+                    "human_review",
+                    "last_error",
+                    "finished_at",
+                    "updated_at",
+                ]
+            )
+            recovered_ids.append(str(record.workflow_id))
+
+    return recovered_ids
