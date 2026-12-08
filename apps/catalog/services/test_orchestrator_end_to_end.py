@@ -84,7 +84,7 @@ class FakeContentLLM:
                 ),
                 "citations": [{
                     "source_result_id": self.sources[0].pk,
-                    "quote": self.sources[0].content.split(" extract ")[0],
+                    "quote": self.sources[0].content,
                 }],
             },
             "legends": {
@@ -99,7 +99,7 @@ class FakeContentLLM:
                 ),
                 "citations": [{
                     "source_result_id": self.sources[1].pk,
-                    "quote": self.sources[1].content.split(" extract ")[0],
+                    "quote": self.sources[1].content,
                 }],
             },
             "visitor_tips": {
