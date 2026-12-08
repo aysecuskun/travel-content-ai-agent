@@ -485,7 +485,7 @@ Quality assessment is separated from workflow orchestration.
 
 The Quality Agent is responsible for evaluating supported outputs and returning structured results.
 
-The planned Orchestrator will be responsible for interpreting those results and controlling workflow execution.
+The implemented Orchestrator is responsible for interpreting those results and controlling supported workflow execution.
 
 The intended separation is:
 
