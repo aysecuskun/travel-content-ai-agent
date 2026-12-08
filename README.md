@@ -56,7 +56,7 @@ The initial scope is destination research in Türkiye. The architecture keeps re
    python manage.py runserver
    ```
 
-Local settings default to `DJANGO_DEBUG=True`. For deployment, set `DJANGO_DEBUG=False`, provide a strong `DJANGO_SECRET_KEY`, configure `DJANGO_ALLOWED_HOSTS`, and set `DJANGO_CSRF_TRUSTED_ORIGINS` when required. The application refuses to start in non-debug mode without a secret key. Use a production-grade database, media storage, HTTPS, and the Django deployment checklist before exposing an instance publicly.
+Local settings default to `DJANGO_DEBUG=True`. For deployment, set `DJANGO_DEBUG=False`, provide a strong `DJANGO_SECRET_KEY`, configure `DJANGO_ALLOWED_HOSTS`, and set `DJANGO_CSRF_TRUSTED_ORIGINS` when required. The application refuses to start in non-debug mode without a secret key. **The current repository settings still use SQLite** and do not yet provide a production database URL/backend configuration. Configure and test a supported production database and media storage, enforce HTTPS, and complete the Django deployment checklist before exposing an instance publicly.
 
 Environment variables take precedence over values in `.env`.
 
