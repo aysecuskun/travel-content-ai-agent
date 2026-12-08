@@ -124,7 +124,7 @@ flowchart TD
     OUTPUT["Approved Outputs"]
 
     USER --> DISCOVERY
-    DISCOVERY -.-> ORCHESTRATOR
+    DISCOVERY --> ORCHESTRATOR
 
     ORCHESTRATOR --> RESEARCH
     RESEARCH --> ORCHESTRATOR
@@ -328,7 +328,7 @@ flowchart TD
     COPYRIGHT["Copyright Agent"]
     QUALITY["Quality Agent"]
     DECISION{"Quality Decision"}
-    REWORK["Targeted Rework"]
+    REWORK["Content Agent Rework with Feedback"]
     HUMAN["Human Review"]
     APPROVAL{"Human Decision"}
     END["Approved for Next Stage"]
@@ -343,7 +343,7 @@ flowchart TD
     QUALITY --> DECISION
 
     DECISION -->|REWORK| REWORK
-    REWORK --> QUALITY
+    REWORK --> CONTENT
 
     DECISION -->|REVIEW| HUMAN
     DECISION -->|PASS| HUMAN
@@ -356,7 +356,7 @@ flowchart TD
 
 **Implementation note:** Research, Candidate Review, Content, optional Image/Copyright, Quality, and Human Review are coordinated by the implemented Orchestrator. Only Content-targeted REWORK is automatically supported; unsupported routes are escalated.
 
-The diagram does not imply that every destination must always pass through every agent. Final routing rules will be defined during Orchestrator implementation.
+The diagram does not imply that every destination must always pass through every agent. Current routing is defined by the implemented Orchestrator and its request options.
 
 ## 6. Agent Communication and Data Contracts
 
@@ -717,7 +717,7 @@ flowchart TD
     OUTPUT["Onaylanmış Çıktılar"]
 
     USER --> DISCOVERY
-    DISCOVERY -.-> ORCHESTRATOR
+    DISCOVERY --> ORCHESTRATOR
 
     ORCHESTRATOR --> RESEARCH
     RESEARCH --> ORCHESTRATOR
@@ -921,7 +921,7 @@ flowchart TD
     COPYRIGHT["Copyright Agent"]
     QUALITY["Quality Agent"]
     DECISION{"Kalite Kararı"}
-    REWORK["Hedefli Düzeltme"]
+    REWORK["Geri Bildirimle Content Agent Düzeltmesi"]
     HUMAN["İnsan İncelemesi"]
     APPROVAL{"İnsan Kararı"}
     END["Sonraki Aşama İçin Onay"]
@@ -936,7 +936,7 @@ flowchart TD
     QUALITY --> DECISION
 
     DECISION -->|REWORK| REWORK
-    REWORK --> QUALITY
+    REWORK --> CONTENT
 
     DECISION -->|REVIEW| HUMAN
     DECISION -->|PASS| HUMAN
@@ -1078,7 +1078,7 @@ Kalite değerlendirmesi ile iş akışı koordinasyonu birbirinden ayrılmışt�
 
 Quality Agent, desteklenen çıktıları değerlendirmekten ve yapılandırılmış sonuçlar üretmekten sorumludur.
 
-Planlanan Orchestrator ise bu sonuçları yorumlamak ve iş akışını yönetmekten sorumlu olacaktır.
+Geliştirilmiş Orchestrator ise bu sonuçları yorumlamak ve iş akışını yönetmekten sorumludur.
 
 Hedeflenen sorumluluk ayrımı:
 
