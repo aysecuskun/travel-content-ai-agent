@@ -4,9 +4,9 @@
 Coordinates the existing Research, Content, Image, Copyright and
 Quality Agents into one destination content workflow.
 
-The Orchestrator coordinates specialist agents. It does not duplicate
-their business logic, grant publication permission, or automatically
-apply quality feedback as content revisions.
+The Orchestrator coordinates specialist agents without duplicating their
+business logic or granting publication permission. It executes bounded
+Content Agent revisions when Quality feedback targets that agent.
 """
 
 from types import SimpleNamespace
@@ -898,6 +898,12 @@ class Orchestrator:
                             result.skipped_source_count
                         ),
                         "message": result.message,
+                        "quality_feedback_applied": bool(feedback),
+                        "quality_feedback_finding_codes": sorted({
+                            code
+                            for item in (feedback or [])
+                            for code in item.get("related_finding_codes", [])
+                        }),
                     },
                 )
             )
