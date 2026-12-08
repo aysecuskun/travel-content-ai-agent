@@ -48,6 +48,7 @@ class ContentAgent:
         catalog_item: CatalogItem,
         *,
         llm_client=None,
+        feedback=None,
     ) -> ContentAgentResult:
         """Generate one review-pending draft for a catalog item."""
 
@@ -81,6 +82,7 @@ class ContentAgent:
                 discovery_run=discovery_run,
                 catalog_item=catalog_item,
                 llm_client=llm_client,
+                feedback=feedback,
             )
 
         except ContentGenerationError as exc:
