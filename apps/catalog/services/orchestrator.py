@@ -128,6 +128,20 @@ class Orchestrator:
                 transitions=transitions,
             )
 
+        # Check persisted CatalogItems before entering CONTENT.
+        catalog_items = self._collect_catalog_items(
+            research_result
+        )
+
+        if not catalog_items:
+            return self._finish_without_items(
+                discovery_run=discovery_run,
+                research_result=research_result,
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+            )
+
         transitions.append(
             self._transition(
                 workflow_id,
@@ -140,18 +154,6 @@ class Orchestrator:
         )
 
         state.current_stage = "CONTENT"
-
-        catalog_items = self._collect_catalog_items(
-            research_result
-        )
-
-        if not catalog_items:
-            return self._finish_without_items(
-                discovery_run=discovery_run,
-                state=state,
-                agent_results=agent_results,
-                transitions=transitions,
-            )
 
         content_drafts = []
 
@@ -848,16 +850,28 @@ class Orchestrator:
         self,
         *,
         discovery_run,
+        research_result,
         state,
         agent_results,
         transitions,
     ):
         """Finish safely when Research returns no CatalogItems."""
 
-        reason = (
-            "Research Agent tamamlandı ancak işlenecek "
-            "bir CatalogItem oluşturulmadı veya eşleştirilmedi."
+        pending_reviews = list(
+            getattr(research_result, "reviews", []) or []
         )
+
+        if pending_reviews:
+            reason = (
+                "Research Agent tamamlandı ancak "
+                f"{len(pending_reviews)} aday insan incelemesi "
+                "beklediği için içerik işleme aşamasına geçilmedi."
+            )
+        else:
+            reason = (
+                "Research Agent tamamlandı ancak işlenecek "
+                "bir CatalogItem oluşturulmadı veya eşleştirilmedi."
+            )
 
         state.status = "WAITING_FOR_REVIEW"
         state.current_stage = "HUMAN_REVIEW"
@@ -872,7 +886,7 @@ class Orchestrator:
         transitions.append(
             self._transition(
                 state.workflow_id,
-                "CONTENT",
+                "RESEARCH",
                 "HUMAN_REVIEW",
                 "AGENT_COMPLETED",
                 state.iteration,
