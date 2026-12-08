@@ -237,7 +237,7 @@ Additional checks reported during development:
 
 **Important:** These test counts belong to different development checkpoints and must not be added together to represent a current full-suite test count.
 
-A complete integration and end-to-end test run remains pending until the Orchestrator is implemented.
+**Latest verification (8 December 2026):** the full `apps.catalog` suite completed with 721 tests passing. `python manage.py check` reported no issues, `python manage.py makemigrations --check --dry-run` reported no changes, and Git reported a clean working tree synchronized with `origin/feature/orchestrator-agent`.
 
 ## 6. Current Limitations
 
@@ -541,7 +541,7 @@ Geliştirme sırasında ayrıca bildirilen kontroller:
 
 **Önemli:** Bu test sayıları farklı geliştirme kontrol noktalarına aittir. Güncel tam test paketi sonucu gibi değerlendirilmemeli ve birleştirilerek tek bir toplam test sayısı olarak sunulmamalıdır.
 
-Orchestrator uygulanana kadar tam entegrasyon ve uçtan uca test çalıştırması beklemededir.
+**En son doğrulama (8 Aralık 2026):** `apps.catalog` test paketi 721 test ile başarıyla tamamlandı. `python manage.py check` sorun bildirmedi, `python manage.py makemigrations --check --dry-run` değişiklik bulmadı ve Git çalışma ağacının temiz, `origin/feature/orchestrator-agent` ile güncel olduğu bildirildi.
 
 ## 6. Mevcut Sınırlamalar
 
