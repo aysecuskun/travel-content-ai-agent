@@ -1,0 +1,114 @@
+"""Tests for conservative research source eligibility."""
+
+from decimal import Decimal
+
+from django.test import TestCase
+from django.utils import timezone
+
+from apps.catalog.models import DiscoveryRun, DiscoverySourceResult
+from apps.catalog.services.research.candidate_generator import _prepare_source_data
+from apps.catalog.services.research.source_evaluator import (
+    CANDIDATE_SOURCE_RELIABILITY_THRESHOLD,
+    classify_source,
+    evaluate_source,
+    is_candidate_source_eligible,
+)
+
+
+class ResearchSourceQualityTests(TestCase):
+    def setUp(self):
+        self.run = DiscoveryRun.objects.create(
+            name="Source quality tests",
+            item_type=DiscoveryRun.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+        )
+
+    def make_source(self, url, reliability=None, status=None):
+        return DiscoverySourceResult.objects.create(
+            discovery_run=self.run,
+            provider="test",
+            search_query="Galata Tower",
+            source_url=url,
+            source_title="Galata Tower",
+            content="Galata Tower is a landmark in Istanbul.",
+            reliability_score=reliability,
+            status=status or DiscoverySourceResult.Status.PROCESSED,
+            collected_at=timezone.now(),
+        )
+
+    def test_government_domain_is_classified(self):
+        self.assertEqual(
+            classify_source("https://ktb.gov.tr/example"),
+            DiscoverySourceResult.SourceType.GOVERNMENT,
+        )
+
+    def test_subdomain_of_known_news_domain_is_classified(self):
+        self.assertEqual(
+            classify_source("https://www.bbc.com/travel/example"),
+            DiscoverySourceResult.SourceType.NEWS,
+        )
+
+    def test_lookalike_domain_is_not_misclassified(self):
+        self.assertEqual(
+            classify_source("https://notbbc.com/example"),
+            DiscoverySourceResult.SourceType.OTHER,
+        )
+
+    def test_other_source_is_not_candidate_eligible(self):
+        source = self.make_source("https://independent-blog.example/page", "0.500")
+        self.assertFalse(is_candidate_source_eligible(source))
+
+    def test_source_at_threshold_is_candidate_eligible(self):
+        source = self.make_source(
+            "https://trusted.example/page",
+            str(CANDIDATE_SOURCE_RELIABILITY_THRESHOLD),
+        )
+        self.assertTrue(is_candidate_source_eligible(source))
+
+    def test_source_below_threshold_is_not_candidate_eligible(self):
+        source = self.make_source("https://trusted.example/page", "0.649")
+        self.assertFalse(is_candidate_source_eligible(source))
+
+    def test_missing_or_invalid_reliability_is_not_eligible(self):
+        missing = self.make_source("https://missing.example/page")
+        invalid = self.make_source("https://invalid.example/page", "not-a-score")
+        self.assertFalse(is_candidate_source_eligible(missing))
+        self.assertFalse(is_candidate_source_eligible(invalid))
+
+    def test_non_processed_source_is_not_eligible_even_with_high_score(self):
+        source = self.make_source(
+            "https://trusted.example/page",
+            "0.950",
+            DiscoverySourceResult.Status.PENDING,
+        )
+        self.assertFalse(is_candidate_source_eligible(source))
+
+    def test_empty_content_is_not_eligible(self):
+        source = self.make_source("https://trusted.example/page", "0.950")
+        source.content = "  "
+        self.assertFalse(is_candidate_source_eligible(source))
+
+    def test_evaluation_records_candidate_eligibility_separately(self):
+        source = self.make_source("https://travel-blog.example/galata")
+        evaluated = evaluate_source(
+            source,
+            subject_name="Galata Tower",
+            save=False,
+        )
+        self.assertEqual(evaluated.reliability_score, Decimal("0.500"))
+        self.assertEqual(evaluated.status, DiscoverySourceResult.Status.PROCESSED)
+        self.assertFalse(
+            evaluated.evaluation_details["reliability"]["candidate_eligible"]
+        )
+        self.assertEqual(
+            evaluated.evaluation_details["reliability"]["candidate_eligibility_threshold"],
+            "0.650",
+        )
+
+    def test_candidate_generator_receives_only_eligible_sources(self):
+        weak = self.make_source("https://blog.example/galata", "0.500")
+        strong = self.make_source("https://institution.example/galata", "0.950")
+        data, source_map = _prepare_source_data([weak, strong])
+        self.assertEqual([item["url"] for item in data], [strong.source_url])
+        self.assertEqual(set(source_map), {strong.source_url})
