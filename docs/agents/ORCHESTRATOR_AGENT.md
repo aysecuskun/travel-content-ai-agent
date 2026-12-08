@@ -100,13 +100,14 @@ The Orchestrator test suite covers:
 - rejection of a resume request associated with another DiscoveryRun;
 - no Research rerun during continuation;
 - ContentDraft remaining pending review;
+- a real-agent end-to-end path from source collection through candidate/evidence persistence, content generation and deterministic quality assessment;
 - Quality FAIL stopping the workflow;
 - Content-targeted REWORK generating a new draft and triggering reassessment.
 
 Run the focused tests:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery apps.catalog.services.test_orchestrator_end_to_end
 ```
 
 Then run the full catalog suite:
@@ -222,7 +223,7 @@ Orchestrator testleri şu alanları kapsar:
 Odaklı testler:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery apps.catalog.services.test_orchestrator_end_to_end
 ```
 
 Eski RUNNING kayıtlarını örneğin 30 dakikalık eşikle güvenli incelemeye almak için:
