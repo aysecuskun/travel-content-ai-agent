@@ -18,6 +18,11 @@ from .models import (
     ImageLicensePolicyEvaluation,
 )
 
+from .services.candidate_review_service import (
+    approve_candidate_review,
+    reject_candidate_review,
+)
+
 from .services.images.search_service import (
     run_wikimedia_image_search,
 )
@@ -32,7 +37,7 @@ from .services.images.license_policy_evaluation_service import (
 
 
 # ============================================================
-# ADMIN ACTION FORM
+# ADMIN ACTION FORMS
 # ============================================================
 
 class CopyrightReviewActionForm(ActionForm):
@@ -51,6 +56,26 @@ class CopyrightReviewActionForm(ActionForm):
         help_text=(
             "Ret işlemi için zorunludur. "
             "Seçilen tüm görsellere aynı gerekçe uygulanır."
+        ),
+    )
+
+
+class CandidateReviewActionForm(ActionForm):
+    review_note = forms.CharField(
+        label="Aday inceleme notu",
+        required=False,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "cols": 60,
+                "placeholder": (
+                    "Onay veya ret kararının gerekçesini yazın..."
+                ),
+            }
+        ),
+        help_text=(
+            "Ret işlemi için zorunludur. "
+            "Seçilen tüm adaylara aynı not uygulanır."
         ),
     )
 
@@ -195,30 +220,169 @@ class DiscoveryEvidenceAdmin(admin.ModelAdmin):
 
 @admin.register(DiscoveryCandidateReview)
 class DiscoveryCandidateReviewAdmin(admin.ModelAdmin):
+    action_form = CandidateReviewActionForm
+
     list_display = (
-        "id", "matched_catalog_item", "match_confidence",
-        "status", "discovery_run", "created_at",
+        "id",
+        "matched_catalog_item",
+        "match_confidence",
+        "status",
+        "discovery_run",
+        "created_at",
+        "reviewed_at",
     )
-    list_filter = ("status", "discovery_run")
+
+    list_filter = (
+        "status",
+        "discovery_run",
+    )
+
     search_fields = (
-        "candidate_snapshot", "matched_catalog_item__name", "match_reason",
+        "candidate_snapshot",
+        "matched_catalog_item__name",
+        "match_reason",
+        "review_note",
     )
-    readonly_fields = ("created_at",)
+
+    readonly_fields = (
+        "discovery_run",
+        "matched_catalog_item",
+        "candidate_snapshot",
+        "match_confidence",
+        "match_reason",
+        "status",
+        "review_note",
+        "reviewed_at",
+        "created_at",
+    )
+
+    list_select_related = (
+        "discovery_run",
+        "matched_catalog_item",
+    )
+
+    ordering = ("-created_at",)
+    list_per_page = 25
+
+    actions = (
+        "approve_candidate_reviews",
+        "reject_candidate_reviews",
+    )
 
     fieldsets = (
         ("Aday ve eşleşme bilgileri", {
             "fields": (
-                "discovery_run", "matched_catalog_item",
-                "candidate_snapshot", "match_confidence", "match_reason",
+                "discovery_run",
+                "matched_catalog_item",
+                "candidate_snapshot",
+                "match_confidence",
+                "match_reason",
             )
         }),
         ("Yönetici incelemesi", {
-            "fields": ("status", "review_note", "reviewed_at")
+            "fields": (
+                "status",
+                "review_note",
+                "reviewed_at",
+            )
         }),
         ("Sistem bilgileri", {
             "fields": ("created_at",)
         }),
     )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def _run_candidate_review(self, request, queryset, decision):
+        review_note = (
+            request.POST.get("review_note") or ""
+        ).strip()
+
+        if decision == "reject" and not review_note:
+            self.message_user(
+                request,
+                (
+                    "Ret işlemi için inceleme gerekçesi zorunludur. "
+                    "İşlemi tekrar deneyip gerekçeyi girin."
+                ),
+                level=messages.ERROR,
+            )
+            return
+
+        succeeded = 0
+        failed = 0
+        evidence_created = 0
+
+        for review in queryset.order_by("pk").iterator():
+            try:
+                if decision == "approve":
+                    result = approve_candidate_review(
+                        review=review,
+                        review_note=review_note,
+                    )
+                    evidence_created += result.evidence_created_count
+
+                else:
+                    reject_candidate_review(
+                        review=review,
+                        review_note=review_note,
+                    )
+
+                succeeded += 1
+
+            except ValidationError as exc:
+                failed += 1
+
+                self.message_user(
+                    request,
+                    (
+                        f"Aday incelemesi #{review.pk}: "
+                        f"{'; '.join(exc.messages)}"
+                    ),
+                    level=messages.ERROR,
+                )
+
+        if decision == "approve":
+            summary = (
+                f"Onaylanan: {succeeded}, "
+                f"Başarısız: {failed}, "
+                f"Oluşturulan kanıt: {evidence_created}."
+            )
+        else:
+            summary = (
+                f"Reddedilen: {succeeded}, "
+                f"Başarısız: {failed}."
+            )
+
+        self.message_user(
+            request,
+            summary,
+            level=(
+                messages.SUCCESS
+                if not failed
+                else messages.WARNING
+            ),
+        )
+
+    @admin.action(description="Seçilen aday eşleşmelerini ONAYLA")
+    def approve_candidate_reviews(self, request, queryset):
+        self._run_candidate_review(
+            request,
+            queryset,
+            "approve",
+        )
+
+    @admin.action(description="Seçilen aday eşleşmelerini REDDET")
+    def reject_candidate_reviews(self, request, queryset):
+        self._run_candidate_review(
+            request,
+            queryset,
+            "reject",
+        )
 
 
 @admin.register(DiscoverySourceResult)
