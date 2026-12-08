@@ -1,4 +1,6 @@
 
+import uuid
+
 from django.conf import settings
 from django.db import models
 from django.core.validators import (
@@ -1966,3 +1968,128 @@ class CopyrightAssessment(models.Model):
             f"{self.recommendation} - "
             f"{self.risk_level}"
         )
+
+# ============================================================
+# ORCHESTRATOR WORKFLOW
+# ============================================================
+
+class OrchestratorWorkflow(models.Model):
+    """Durable execution record for an Orchestrator workflow."""
+
+    class Status(models.TextChoices):
+        RUNNING = "RUNNING", "Çalışıyor"
+        WAITING_FOR_REVIEW = "WAITING_FOR_REVIEW", "İnsan incelemesi bekliyor"
+        COMPLETED = "COMPLETED", "Tamamlandı"
+        FAILED = "FAILED", "Başarısız"
+        CANCELLED = "CANCELLED", "İptal edildi"
+
+    workflow_id = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+        verbose_name="Workflow kimliği",
+    )
+
+    discovery_run = models.ForeignKey(
+        DiscoveryRun,
+        on_delete=models.PROTECT,
+        related_name="orchestrator_workflows",
+        verbose_name="Keşif çalışması",
+    )
+
+    requested_by = models.CharField(
+        max_length=150,
+        verbose_name="İş akışını başlatan",
+    )
+
+    status = models.CharField(
+        max_length=30,
+        choices=Status.choices,
+        default=Status.RUNNING,
+        db_index=True,
+        verbose_name="İş akışı durumu",
+    )
+
+    current_stage = models.CharField(
+        max_length=30,
+        default="RESEARCH",
+        verbose_name="Mevcut aşama",
+    )
+
+    iteration = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name="Yineleme",
+    )
+
+    max_iterations = models.PositiveSmallIntegerField(
+        default=3,
+        verbose_name="Azami yineleme",
+    )
+
+    include_images = models.BooleanField(
+        default=True,
+        verbose_name="Görsel aşaması etkin",
+    )
+
+    catalog_item_ids = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="İş akışına alınan katalog kayıtları",
+    )
+
+    agent_results = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Ajan çalışma sonuçları",
+    )
+
+    transitions = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Aşama geçişleri",
+    )
+
+    human_review = models.JSONField(
+        null=True,
+        blank=True,
+        verbose_name="İnsan inceleme isteği",
+    )
+
+    last_error = models.TextField(
+        blank=True,
+        verbose_name="Son hata",
+    )
+
+    started_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name="Başlangıç zamanı",
+    )
+
+    finished_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Bitiş zamanı",
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name="Güncellenme zamanı",
+    )
+
+    class Meta:
+        verbose_name = "Orchestrator iş akışı"
+        verbose_name_plural = "Orchestrator iş akışları"
+        ordering = ["-started_at"]
+        indexes = [
+            models.Index(
+                fields=["discovery_run", "status"],
+                name="cat_orc_disc_5c31b2_idx",
+            ),
+            models.Index(
+                fields=["status", "updated_at"],
+                name="cat_orc_stat_6b20ab_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.workflow_id} - {self.status}"

@@ -9,7 +9,11 @@ their business logic, grant publication permission, or automatically
 apply quality feedback as content revisions.
 """
 
+from types import SimpleNamespace
 from uuid import uuid4
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 
 from apps.catalog.contracts.orchestrator import (
     AgentExecutionResult,
@@ -22,8 +26,10 @@ from apps.catalog.contracts.orchestrator import (
 from apps.catalog.models import (
     CatalogItem,
     ContentDraft,
+    DiscoveryCandidateReview,
     DiscoveryRun,
     ImageSearchRun,
+    OrchestratorWorkflow,
 )
 from apps.catalog.services.copyright_agent import (
     CopyrightAgent,
@@ -40,10 +46,16 @@ from apps.catalog.services.quality_agent import (
 from apps.catalog.services.research.research_agent import (
     run_research_agent,
 )
+from apps.catalog.services.orchestrator_workflow_store import (
+    persist_workflow_result,
+)
+from apps.catalog.services.orchestrator_quality_decision import (
+    decide_quality_outcome,
+)
 
 
 ORCHESTRATOR_NAME = "orchestrator_agent"
-ORCHESTRATOR_VERSION = "0.2.0"
+ORCHESTRATOR_VERSION = "0.3.0"
 
 
 class OrchestratorError(Exception):
@@ -76,34 +88,98 @@ class Orchestrator:
         self.copyright_agent = CopyrightAgent()
         self.quality_agent = QualityAgent()
 
-    def run(self, request):
-        """Execute one complete destination workflow."""
+    def run(self, request, *, resume_workflow_id=None):
+        """Execute a workflow or safely resume it after candidate review."""
 
         request = self._validate_request(request)
+        discovery_run = self._get_discovery_run(request.discovery_run_id)
 
-        discovery_run = self._get_discovery_run(
-            request.discovery_run_id
-        )
+        if resume_workflow_id is not None:
+            workflow_record = self._claim_workflow_for_resume(
+                resume_workflow_id=resume_workflow_id,
+                request=request,
+                discovery_run=discovery_run,
+            )
+            workflow_id = str(workflow_record.workflow_id)
+            state = WorkflowState(
+                workflow_id=workflow_id,
+                status="RUNNING",
+                current_stage="CONTENT",
+                iteration=workflow_record.iteration,
+                max_iterations=workflow_record.max_iterations,
+            )
+            agent_results = [
+                AgentExecutionResult.model_validate(item)
+                for item in workflow_record.agent_results
+            ]
+            transitions = [
+                WorkflowTransition.model_validate(item)
+                for item in workflow_record.transitions
+            ]
 
-        workflow_id = str(uuid4())
-
-        state = WorkflowState(
-            workflow_id=workflow_id,
-            status="RUNNING",
-            current_stage="RESEARCH",
-            iteration=0,
-            max_iterations=request.max_iterations,
-        )
-
-        agent_results = []
-        transitions = []
-
-        research_result = self._run_research(
-            discovery_run=discovery_run,
-            workflow_id=workflow_id,
-            iteration=state.iteration,
-            agent_results=agent_results,
-        )
+            approved_item_ids = list(
+                DiscoveryCandidateReview.objects.filter(
+                    discovery_run=discovery_run,
+                    status=DiscoveryCandidateReview.Status.APPROVED,
+                ).values_list("matched_catalog_item_id", flat=True)
+            )
+            catalog_item_ids = sorted(
+                set(workflow_record.catalog_item_ids)
+                | set(approved_item_ids)
+            )
+            resume_items = list(
+                CatalogItem.objects.filter(
+                    pk__in=catalog_item_ids,
+                    item_type=CatalogItem.ItemType.DESTINATION,
+                )
+            )
+            research_result = SimpleNamespace(
+                created_items=resume_items,
+                matched_items=[],
+                reviews=[],
+            )
+            transitions.append(
+                self._transition(
+                    workflow_id,
+                    "HUMAN_REVIEW",
+                    "CONTENT",
+                    "HUMAN_APPROVED",
+                    state.iteration,
+                    "Bekleyen aday incelemeleri sonuçlandı; iş akışı devam ediyor.",
+                )
+            )
+            workflow_record.current_stage = "CONTENT"
+            workflow_record.status = OrchestratorWorkflow.Status.RUNNING
+            workflow_record.save(
+                update_fields=["current_stage", "status", "updated_at"]
+            )
+        else:
+            workflow_id = str(uuid4())
+            state = WorkflowState(
+                workflow_id=workflow_id,
+                status="RUNNING",
+                current_stage="RESEARCH",
+                iteration=0,
+                max_iterations=request.max_iterations,
+            )
+            workflow_record = OrchestratorWorkflow.objects.create(
+                workflow_id=workflow_id,
+                discovery_run=discovery_run,
+                requested_by=request.requested_by,
+                status=OrchestratorWorkflow.Status.RUNNING,
+                current_stage="RESEARCH",
+                iteration=0,
+                max_iterations=request.max_iterations,
+                include_images=request.include_images,
+            )
+            agent_results = []
+            transitions = []
+            research_result = self._run_research(
+                discovery_run=discovery_run,
+                workflow_id=workflow_id,
+                iteration=state.iteration,
+                agent_results=agent_results,
+            )
 
         if research_result is None:
             state.status = "FAILED"
@@ -122,25 +198,80 @@ class Orchestrator:
                 )
             )
 
-            return WorkflowResult(
+            result = WorkflowResult(
                 state=state,
                 agent_results=agent_results,
                 transitions=transitions,
             )
+            persist_workflow_result(workflow_record, result)
+            return result
+
+        # A pending duplicate review is a hard gate for every downstream
+        # specialist, even when other candidates were created successfully.
+        if resume_workflow_id is None:
+            pending_reviews = DiscoveryCandidateReview.objects.filter(
+                discovery_run=discovery_run,
+                status=DiscoveryCandidateReview.Status.PENDING,
+            ).exists()
+            if pending_reviews:
+                state.status = "WAITING_FOR_REVIEW"
+                state.current_stage = "HUMAN_REVIEW"
+                reason = (
+                    "Research Agent olası eşleşmeler buldu. "
+                    "Bekleyen Candidate Review kayıtları sonuçlanmadan "
+                    "Content, Image ve Quality aşamaları başlatılmadı."
+                )
+                human_review = HumanReviewRequest(
+                    workflow_id=workflow_id,
+                    subject_type="DISCOVERY_RUN",
+                    subject_id=str(discovery_run.pk),
+                    reason=reason,
+                )
+                transitions.append(
+                    self._transition(
+                        workflow_id,
+                        "RESEARCH",
+                        "HUMAN_REVIEW",
+                        "AGENT_COMPLETED",
+                        state.iteration,
+                        reason,
+                    )
+                )
+                result = WorkflowResult(
+                    state=state,
+                    agent_results=agent_results,
+                    transitions=transitions,
+                    human_review=human_review,
+                    publication_allowed=False,
+                )
+                safe_item_ids = [
+                    item.pk
+                    for item in (
+                        list(getattr(research_result, "created_items", []) or [])
+                        + list(getattr(research_result, "matched_items", []) or [])
+                    )
+                    if isinstance(item, CatalogItem) and item.pk is not None
+                ]
+                persist_workflow_result(
+                    workflow_record,
+                    result,
+                    catalog_item_ids=safe_item_ids,
+                )
+                return result
 
         # Check persisted CatalogItems before entering CONTENT.
-        catalog_items = self._collect_catalog_items(
-            research_result
-        )
+        catalog_items = self._collect_catalog_items(research_result)
 
         if not catalog_items:
-            return self._finish_without_items(
+            result = self._finish_without_items(
                 discovery_run=discovery_run,
                 research_result=research_result,
                 state=state,
                 agent_results=agent_results,
                 transitions=transitions,
             )
+            persist_workflow_result(workflow_record, result)
+            return result
 
         transitions.append(
             self._transition(
@@ -195,11 +326,17 @@ class Orchestrator:
             content_drafts.append(draft)
 
         if not content_drafts:
-            return self._finish_without_drafts(
+            result = self._finish_without_drafts(
                 state=state,
                 agent_results=agent_results,
                 transitions=transitions,
             )
+            persist_workflow_result(
+                workflow_record,
+                result,
+                catalog_item_ids=[item.pk for item in catalog_items],
+            )
+            return result
 
         if request.include_images:
             transitions.append(
@@ -279,6 +416,7 @@ class Orchestrator:
                 workflow_id=workflow_id,
                 iteration=state.iteration,
                 agent_results=agent_results,
+                workflow_state=state,
             )
 
             if quality_result is None:
@@ -341,13 +479,99 @@ class Orchestrator:
             )
         )
 
-        return WorkflowResult(
+        result = WorkflowResult(
             state=state,
             agent_results=agent_results,
             transitions=transitions,
             human_review=human_review,
             publication_allowed=False,
         )
+        persist_workflow_result(
+            workflow_record,
+            result,
+            catalog_item_ids=[item.pk for item in catalog_items],
+        )
+        return result
+
+    def resume_after_candidate_reviews(self, workflow_id, request):
+        """Resume a paused workflow after every candidate review is resolved."""
+
+        return self.run(
+            request,
+            resume_workflow_id=workflow_id,
+        )
+
+    @staticmethod
+    def _claim_workflow_for_resume(
+        *,
+        resume_workflow_id,
+        request,
+        discovery_run,
+    ):
+        """Atomically claim a paused workflow after all candidate reviews resolve."""
+
+        with transaction.atomic():
+            try:
+                record = (
+                    OrchestratorWorkflow.objects
+                    .select_for_update()
+                    .get(workflow_id=resume_workflow_id)
+                )
+            except (OrchestratorWorkflow.DoesNotExist, ValueError, TypeError, DjangoValidationError) as exc:
+                raise OrchestratorError(
+                    "Devam ettirilecek Orchestrator workflow bulunamadı."
+                ) from exc
+
+            if record.discovery_run_id != discovery_run.pk:
+                raise OrchestratorError(
+                    "Workflow farklı bir DiscoveryRun kaydına ait."
+                )
+
+            if record.status != OrchestratorWorkflow.Status.WAITING_FOR_REVIEW:
+                raise OrchestratorError(
+                    "Yalnızca insan incelemesi bekleyen workflow devam ettirilebilir."
+                )
+
+            review_reason = (
+                (record.human_review or {}).get("reason", "")
+                if isinstance(record.human_review, dict)
+                else ""
+            )
+            if "Candidate Review" not in review_reason:
+                raise OrchestratorError(
+                    "Bu workflow Candidate Review onayı sonrası devam ettirilemez."
+                )
+
+            if (
+                record.max_iterations != request.max_iterations
+                or record.include_images != request.include_images
+            ):
+                raise OrchestratorError(
+                    "Devam isteği, kayıtlı workflow ayarlarıyla uyuşmuyor."
+                )
+
+            pending_exists = DiscoveryCandidateReview.objects.filter(
+                discovery_run=discovery_run,
+                status=DiscoveryCandidateReview.Status.PENDING,
+            ).exists()
+            if pending_exists:
+                raise OrchestratorError(
+                    "Workflow devam ettirilemez: bekleyen Candidate Review kayıtları var."
+                )
+
+            updated_count = OrchestratorWorkflow.objects.filter(
+                pk=record.pk,
+                status=OrchestratorWorkflow.Status.WAITING_FOR_REVIEW,
+            ).update(
+                status=OrchestratorWorkflow.Status.RUNNING,
+                current_stage="CONTENT",
+            )
+            if updated_count != 1:
+                raise OrchestratorError(
+                    "Workflow başka bir işlem tarafından devam ettirildi."
+                )
+            record.refresh_from_db()
+            return record
 
     @staticmethod
     def _validate_request(request):
@@ -731,8 +955,9 @@ class Orchestrator:
         workflow_id,
         iteration,
         agent_results,
+        workflow_state,
     ):
-        """Assess one ContentDraft using Quality Agent."""
+        """Assess one ContentDraft and translate its outcome into a directive."""
 
         try:
             result = self.quality_agent.assess_destination_content(
@@ -743,6 +968,10 @@ class Orchestrator:
             )
 
             assessment = result.assessment
+            decision_result = decide_quality_outcome(
+                assessment,
+                workflow_state,
+            )
 
             agent_results.append(
                 AgentExecutionResult(
@@ -762,6 +991,18 @@ class Orchestrator:
                         "agent_name": result.agent_name,
                         "agent_version": result.agent_version,
                         "publication_allowed": False,
+                        "orchestrator_action": decision_result.action,
+                        "human_review_required": (
+                            decision_result.human_review_required
+                        ),
+                        "routes": [
+                            route.model_dump(mode="json")
+                            for route in decision_result.routes
+                        ],
+                        "directives": [
+                            directive.model_dump(mode="json")
+                            for directive in decision_result.directives
+                        ],
                     },
                 )
             )
