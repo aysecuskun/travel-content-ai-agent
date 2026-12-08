@@ -34,7 +34,8 @@ docs/
 │
 ├── architecture/
 │   ├── SYSTEM_ARCHITECTURE.md
-│   └── WORKFLOW.md
+│   ├── WORKFLOW.md
+│   └── AI_ASSISTED_DEVELOPMENT.md
 │
 ├── agents/
 │   ├── RESEARCH_AGENT.md
@@ -63,6 +64,7 @@ docs/
 |---|---|
 | [System Architecture](architecture/SYSTEM_ARCHITECTURE.md) | Overall system architecture, components, and responsibilities |
 | [Workflow](architecture/WORKFLOW.md) | Planned and implemented workflow relationships and data flow |
+| [AI-Assisted Development](architecture/AI_ASSISTED_DEVELOPMENT.md) | Architecture design, architecture-based implementation, validation, and AI evaluation principles |
 
 ## 4. Agent Documentation
 
@@ -75,9 +77,9 @@ Each agent has a separate document describing its purpose, responsibilities, bou
 | Image Agent | [IMAGE_AGENT.md](agents/IMAGE_AGENT.md) | Implemented |
 | Copyright Agent | [COPYRIGHT_AGENT.md](agents/COPYRIGHT_AGENT.md) | Implemented |
 | Quality Agent | [QUALITY_AGENT.md](agents/QUALITY_AGENT.md) | Implemented |
-| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Planned |
+| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Implemented — initial workflow coordination |
 
-**Note:** The Orchestrator Agent is a planned component and has not yet been implemented.
+**Note:** The Orchestrator Agent has an initial implementation. Automated feedback-driven rework and broader recovery behavior remain subject to the documented implementation scope and tests.
 
 ## 5. Supporting Modules
 
@@ -214,6 +216,7 @@ docs/
 |---|---|
 | [Sistem Mimarisi](architecture/SYSTEM_ARCHITECTURE.md) | Genel sistem mimarisi, bileşenler ve sorumluluklar |
 | [İş Akışı](architecture/WORKFLOW.md) | Planlanan ve geliştirilmiş iş akışı ilişkileri ile veri akışı |
+| [Yapay Zekâ Destekli Geliştirme](architecture/AI_ASSISTED_DEVELOPMENT.md) | Mimari tasarım, mevcut mimari üzerinden geliştirme, doğrulama ve AI Evaluation ilkeleri |
 
 ## 4. Ajan Dokümantasyonu
 
@@ -226,9 +229,9 @@ Her ajan için amacı, sorumlulukları, sınırları, girdileri, çıktıları v
 | Image Agent | [IMAGE_AGENT.md](agents/IMAGE_AGENT.md) | Geliştirildi |
 | Copyright Agent | [COPYRIGHT_AGENT.md](agents/COPYRIGHT_AGENT.md) | Geliştirildi |
 | Quality Agent | [QUALITY_AGENT.md](agents/QUALITY_AGENT.md) | Geliştirildi |
-| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Planlandı |
+| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Geliştirildi — ilk iş akışı koordinasyonu |
 
-**Not:** Orchestrator Agent planlanan bir bileşendir ve henüz geliştirilmemiştir.
+**Not:** Orchestrator Agent'ın ilk uygulaması bulunmaktadır. Otomatik geri bildirim tabanlı yeniden çalışma ve daha kapsamlı hata kurtarma davranışları, dokümante edilen kapsam ve testlere göre ayrıca ele alınmaktadır.
 
 ## 5. Destekleyici Modüller
 
