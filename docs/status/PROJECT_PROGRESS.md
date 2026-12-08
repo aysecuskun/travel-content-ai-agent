@@ -237,7 +237,7 @@ Additional checks reported during development:
 
 **Important:** These test counts belong to different development checkpoints and must not be added together to represent a current full-suite test count.
 
-**Latest verification (8 December 2026):** the full `apps.catalog` suite completed with 721 tests passing. `python manage.py check` reported no issues, `python manage.py makemigrations --check --dry-run` reported no changes, and Git reported a clean working tree synchronized with `origin/feature/orchestrator-agent`.
+**Pre-audit baseline verification (8 December 2026):** before the final-audit environment and documentation updates, the full `apps.catalog` suite completed with 721 tests passing. Django checks and migration checks also passed. The updated branch must be rerun locally before it is considered verified.
 
 ## 6. Current Limitations
 
@@ -541,7 +541,7 @@ Geliştirme sırasında ayrıca bildirilen kontroller:
 
 **Önemli:** Bu test sayıları farklı geliştirme kontrol noktalarına aittir. Güncel tam test paketi sonucu gibi değerlendirilmemeli ve birleştirilerek tek bir toplam test sayısı olarak sunulmamalıdır.
 
-**En son doğrulama (8 Aralık 2026):** `apps.catalog` test paketi 721 test ile başarıyla tamamlandı. `python manage.py check` sorun bildirmedi, `python manage.py makemigrations --check --dry-run` değişiklik bulmadı ve Git çalışma ağacının temiz, `origin/feature/orchestrator-agent` ile güncel olduğu bildirildi.
+**Son denetim öncesi temel doğrulama (8 Aralık 2026):** son denetimdeki ortam ve dokümantasyon değişikliklerinden önce `apps.catalog` test paketi 721 test ile başarıyla tamamlandı. Django ve migration kontrolleri de başarılıydı. Güncellenmiş branch, doğrulanmış kabul edilmeden önce yerel ortamda yeniden test edilmelidir.
 
 ## 6. Mevcut Sınırlamalar
 
