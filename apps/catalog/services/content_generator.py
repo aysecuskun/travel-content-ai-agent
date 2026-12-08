@@ -18,7 +18,7 @@ from apps.catalog.models import (
 from apps.catalog.services.research.openai_client import OpenAIJSONClient
 
 
-PROMPT_VERSION = "content-v3"
+PROMPT_VERSION = "content-v4"
 
 MIN_RELEVANCE_SCORE = Decimal("0.650")
 MIN_RELIABILITY_SCORE = Decimal("0.750")
@@ -389,6 +389,7 @@ def _build_user_prompt(
     discovery_run,
     selected_sources,
     catalog_item=None,
+    feedback=None,
 ):
     source_blocks = []
 
@@ -419,7 +420,16 @@ def _build_user_prompt(
         "city": city,
         "discovery_goal": discovery_run.discovery_goal,
         "sources": source_blocks,
+        "quality_feedback": feedback or [],
     }
+
+    feedback_instruction = (
+        "Kalite geri bildirimindeki her bulguyu dikkate al. "
+        "Yalnızca sağlanan kaynaklarla düzeltilebilen iddiaları düzelt; "
+        "kanıt uydurma. Kanıtla giderilemeyen sorunlarda açıkça "
+        "kanıt yetersizliğini belirt ve citations listesini boş bırak.\n\n"
+        if feedback else ""
+    )
 
     return (
         "Aşağıdaki destinasyon ve kaynak bilgilerini kullanarak "
@@ -431,6 +441,7 @@ def _build_user_prompt(
         "boş liste olarak bırak. Mümkün olduğunda standart "
         "kanıt yetersizliği açıklamasını kullan. İlgisiz kaynakları "
         "kullanma.\n\n"
+        f"{feedback_instruction}"
         f"{json.dumps(payload, ensure_ascii=False)}"
     )
 
@@ -558,6 +569,7 @@ def generate_content_draft(
     llm_client=None,
     sources=None,
     catalog_item=None,
+    feedback=None,
 ):
     """
     Generates and saves a content draft for a DiscoveryRun.
@@ -622,6 +634,7 @@ def generate_content_draft(
         discovery_run,
         selected_sources,
         catalog_item=catalog_item,
+        feedback=feedback,
     )
 
     try:
