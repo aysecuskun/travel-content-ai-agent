@@ -384,17 +384,17 @@ Implemented responsibilities include:
 9. Directing uncertain cases to human review.
 10. Recording workflow history and final state.
 
-### 7.1 Planned Feedback Loop
+### 7.1 Implemented Feedback Loop
 
 ```mermaid
 flowchart TD
     A["Orchestrator"]
-    B["Specialist Agent"]
+    B["Content Agent (supported rework target)"]
     C["Agent Output"]
     D["Quality Agent"]
     E{"Assessment Decision"}
     F["Structured Feedback"]
-    G["Orchestrator Rework Decision"]
+    G["Content-only route and iteration check"]
     H["Human Review"]
     I["Continue Workflow"]
     J["Stop Workflow"]
@@ -404,14 +404,14 @@ flowchart TD
     C --> D
     D --> E
 
-    E -->|PASS| I
+    E -->|PASS| H
     E -->|REWORK| F
     F --> G
-    G -->|Within Limits| B
+    G -->|Within iteration limit| B
     G -->|Limit Reached| H
 
     E -->|REVIEW| H
-    E -->|FAIL| J
+    E -->|FAIL| H
 
     H -->|Approved| I
     H -->|Rejected| J
@@ -899,17 +899,17 @@ Geliştirilmiş sorumluluklar:
 9. Belirsiz durumları insan incelemesine yönlendirmek.
 10. İş akışı geçmişini ve son durumunu kaydetmek.
 
-### 7.1 Planlanan Geri Bildirim Döngüsü
+### 7.1 Geliştirilmiş Geri Bildirim Döngüsü
 
 ```mermaid
 flowchart TD
     A["Orchestrator"]
-    B["Uzman Ajan"]
+    B["Content Agent (desteklenen düzeltme hedefi)"]
     C["Ajan Çıktısı"]
     D["Quality Agent"]
     E{"Değerlendirme Kararı"}
     F["Yapılandırılmış Geri Bildirim"]
-    G["Orchestrator Düzeltme Kararı"]
+    G["Yalnızca Content rotası ve iterasyon kontrolü"]
     H["İnsan İncelemesi"]
     I["İş Akışına Devam"]
     J["İş Akışını Durdur"]
@@ -919,14 +919,14 @@ flowchart TD
     C --> D
     D --> E
 
-    E -->|PASS| I
+    E -->|PASS| H
     E -->|REWORK| F
     F --> G
-    G -->|Sınırlar İçinde| B
+    G -->|İterasyon sınırı içinde| B
     G -->|Sınıra Ulaşıldı| H
 
     E -->|REVIEW| H
-    E -->|FAIL| J
+    E -->|FAIL| H
 
     H -->|Onaylandı| I
     H -->|Reddedildi| J
