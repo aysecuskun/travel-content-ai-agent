@@ -872,12 +872,15 @@ class Orchestrator:
         """Generate content for one CatalogItem, optionally applying Quality feedback."""
 
         try:
-            result = self.content_agent.generate_content(
-                discovery_run=discovery_run,
-                catalog_item=catalog_item,
-                llm_client=self.content_llm_client,
-                feedback=feedback,
-            )
+            content_kwargs = {
+                "discovery_run": discovery_run,
+                "catalog_item": catalog_item,
+                "llm_client": self.content_llm_client,
+            }
+            if feedback:
+                content_kwargs["feedback"] = feedback
+
+            result = self.content_agent.generate_content(**content_kwargs)
 
             agent_results.append(
                 AgentExecutionResult(
