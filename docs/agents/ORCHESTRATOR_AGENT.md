@@ -104,7 +104,7 @@ The Orchestrator test suite covers:
 Run the focused tests:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
 ```
 
 Then run the full catalog suite:
@@ -217,7 +217,7 @@ Orchestrator testleri şu alanları kapsar:
 Odaklı testler:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
 ```
 
 Ardından tüm catalog testleri:
