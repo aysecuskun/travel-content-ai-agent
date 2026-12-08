@@ -222,7 +222,13 @@ Orchestrator testleri şu alanları kapsar:
 Odaklı testler:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery
+```
+
+Eski RUNNING kayıtlarını örneğin 30 dakikalık eşikle güvenli incelemeye almak için:
+
+```bash
+python manage.py shell -c "from datetime import timedelta; from django.utils import timezone; from apps.catalog.services.orchestrator_workflow_store import recover_stale_workflows; print(recover_stale_workflows(stale_before=timezone.now() - timedelta(minutes=30)))"
 ```
 
 Ardından tüm catalog testleri:
