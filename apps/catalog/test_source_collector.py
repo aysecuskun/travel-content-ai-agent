@@ -1,3 +1,4 @@
+
 from django.utils import timezone
 import os
 from decimal import Decimal
@@ -482,7 +483,7 @@ class ResearchPipelineTests(TestCase):
     ):
         first_source = self.create_source()
         second_source = self.create_source(
-            source_url="https://example.com/galata-history",
+            source_url="https://kultur.gov.tr/galata-history",
             source_title="Galata Kulesi Tarihi",
             content="Galata Kulesi'nin tarihçesi.",
         )

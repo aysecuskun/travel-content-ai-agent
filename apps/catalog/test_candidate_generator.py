@@ -151,7 +151,7 @@ class CandidateGeneratorTests(TestCase):
 
         self.assertEqual(
             evidence["reliability_score"],
-            0.95,
+            Decimal("0.950"),
         )
 
     def test_llm_cannot_assign_source_reliability_criterion(self):
