@@ -63,7 +63,7 @@ The Quality Agent does not:
 - Control iteration limits.
 - Authorize content or image publication.
 
-These responsibilities belong to the corresponding specialist agents, human reviewers, or the future Orchestrator.
+These responsibilities belong to the corresponding specialist agents, human reviewers, or the implemented Orchestrator, which owns workflow routing and bounded rework.
 
 ## 1.4. Current Evaluation Scope
 
@@ -258,7 +258,7 @@ Feedback identifies the responsible component and describes the required correct
 
 The Quality Agent does not execute these instructions.
 
-The future Orchestrator will be responsible for routing feedback and coordinating correction cycles.
+The implemented Orchestrator routes supported Content-targeted feedback and coordinates bounded correction cycles. Unsupported targets are escalated to human review.
 
 ## 1.13. Deterministic Assessment Engine
 
@@ -500,7 +500,7 @@ Quality Agent:
 - İterasyon sınırlarını kontrol etmez.
 - İçerik veya görsel yayınlama izni vermez.
 
-Bu sorumluluklar ilgili uzman agent'lara, insan inceleyicilere veya gelecekte geliştirilecek Orchestrator'a aittir.
+Bu sorumluluklar ilgili uzman agent'lara, insan inceleyicilere veya iş akışı yönlendirmesi ve sınırlı düzeltme yönetiminden sorumlu geliştirilmiş Orchestrator'a aittir.
 
 ## 2.4. Mevcut Değerlendirme Kapsamı
 
@@ -695,7 +695,7 @@ Geri bildirim, sorumlu bileşeni belirler ve gerekli düzeltmeyi veya takip işl
 
 Quality Agent bu talimatları kendisi uygulamaz.
 
-Geri bildirimin yönlendirilmesi ve düzeltme döngülerinin koordine edilmesi gelecekte Orchestrator'ın sorumluluğunda olacaktır.
+Geri bildirimin desteklenen Content rotasına yönlendirilmesi ve sınırlı düzeltme döngülerinin koordine edilmesi geliştirilmiş Orchestrator'ın sorumluluğundadır. Desteklenmeyen rotalar insan incelemesine aktarılır.
 
 ## 2.13. Deterministik Değerlendirme Motoru
 
