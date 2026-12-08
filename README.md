@@ -75,7 +75,7 @@ python manage.py check
 python manage.py makemigrations --check --dry-run
 ```
 
-The full catalog suite was locally verified with **721 passing tests on 8 December 2026**.
+The pre-audit baseline completed **721 catalog tests on 8 December 2026**. The environment and documentation updates on the current branch were made after that run, so rerun the checks below before treating the updated branch as verified.
 
 ## Workflow durability
 
