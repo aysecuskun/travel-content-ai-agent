@@ -153,6 +153,44 @@ class OrchestratorQualityRoutingTests(TestCase):
     @patch("apps.catalog.services.orchestrator.Orchestrator._run_research")
     @patch("apps.catalog.services.orchestrator.Orchestrator._run_content")
     @patch("apps.catalog.services.orchestrator.Orchestrator._run_quality")
+    def test_unsupported_research_route_is_escalated_without_rerunning_research(
+        self, mock_quality, mock_content, mock_research
+    ):
+        mock_research.side_effect = self.research_result
+        mock_content.side_effect = self.content_result
+
+        def assess(*, discovery_run, draft, workflow_id, iteration, agent_results, workflow_state):
+            return self.quality_result(
+                decision="REWORK",
+                action="ROUTE_FEEDBACK",
+                workflow_id=workflow_id,
+                draft=draft,
+                iteration=iteration,
+                agent_results=agent_results,
+                routes=[{
+                    "workflow_id": workflow_id,
+                    "target_agent": "research_agent",
+                    "instruction": "Araştırma kapsamını genişlet.",
+                    "reason": "Kaynak çeşitliliği yetersiz.",
+                    "iteration": iteration,
+                    "priority": "HIGH",
+                    "related_finding_codes": ["RESEARCH_INSUFFICIENT_SOURCE_DIVERSITY"],
+                }],
+            )
+
+        mock_quality.side_effect = assess
+
+        result = Orchestrator().run(self.request())
+
+        self.assertEqual(result.state.status, "WAITING_FOR_REVIEW")
+        self.assertEqual(mock_research.call_count, 1)
+        self.assertEqual(mock_content.call_count, 1)
+        self.assertEqual(mock_quality.call_count, 1)
+        self.assertFalse(result.publication_allowed)
+
+    @patch("apps.catalog.services.orchestrator.Orchestrator._run_research")
+    @patch("apps.catalog.services.orchestrator.Orchestrator._run_content")
+    @patch("apps.catalog.services.orchestrator.Orchestrator._run_quality")
     def test_quality_fail_stops_workflow(
         self, mock_quality, mock_content, mock_research
     ):
