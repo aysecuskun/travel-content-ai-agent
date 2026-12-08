@@ -258,6 +258,27 @@ class ContentGeneratorTests(TestCase):
         )
         self.assertEqual(len(llm_client.calls), 1)
 
+    def test_quality_feedback_is_included_in_generation_prompt(self):
+        llm_client = self.create_llm_client()
+        feedback = [{
+            "instruction": "Kaynak alıntısını doğrula ve düzelt.",
+            "reason": "Alıntı kaynak metninde bulunamadı.",
+            "related_finding_codes": ["CONTENT_CITATION_INTEGRITY_STORY"],
+            "priority": "HIGH",
+        }]
+
+        generate_content_draft(
+            discovery_run=self.discovery_run,
+            catalog_item=self.catalog_item,
+            llm_client=llm_client,
+            feedback=feedback,
+        )
+
+        user_prompt = llm_client.calls[0]["user_prompt"]
+        self.assertIn("quality_feedback", user_prompt)
+        self.assertIn("Kaynak alıntısını doğrula ve düzelt.", user_prompt)
+        self.assertIn("CONTENT_CITATION_INTEGRITY_STORY", user_prompt)
+
     def test_other_catalog_item_sources_are_not_sent_to_llm(self):
         another_item = self.create_catalog_item(
             name="Başka destinasyon",
