@@ -2,7 +2,7 @@
 
 **Document Version:** 1.1.0  
 **Agent Version:** 0.4.0  
-**Status:** Implemented — candidate-review continuation and durable workflow snapshots  
+**Status:** Implemented — durable workflows, candidate-review continuation and bounded Content REWORK  
 **Last Updated:** 2026-12-08
 
 ---
@@ -128,7 +128,7 @@ Orchestrator:
 - ContentDraft kayıtlarını onaylamaz;
 - görseller için yayın hakkı vermez;
 - içerik yayınlamaz;
-- REWORK kararından sonra içeriği otomatik olarak yeniden yazmaz.
+- desteklenmeyen uzman ajan rotalarını otomatik olarak tekrar çalıştırmaz.
 
 WorkflowResult sözleşmesinde yayın izni daima `False` değerindedir.
 
