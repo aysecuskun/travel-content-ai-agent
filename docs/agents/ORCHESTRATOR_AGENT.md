@@ -18,7 +18,7 @@ The Orchestrator does not:
 - approve ContentDraft records;
 - grant image publication rights;
 - publish content;
-- automatically rewrite content after a REWORK decision.
+- automatically replay unsupported specialist-agent routes.
 
 Publication authorization is permanently false in the workflow result contract.
 
@@ -97,12 +97,14 @@ The Orchestrator test suite covers:
 - continuation after all reviews are resolved;
 - rejection of a resume request associated with another DiscoveryRun;
 - no Research rerun during continuation;
-- ContentDraft remaining pending review.
+- ContentDraft remaining pending review;
+- Quality FAIL stopping the workflow;
+- Content-targeted REWORK generating a new draft and triggering reassessment.
 
 Run the focused tests:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
+python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing
 ```
 
 Then run the full catalog suite:
