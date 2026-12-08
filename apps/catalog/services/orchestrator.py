@@ -55,7 +55,7 @@ from apps.catalog.services.orchestrator_quality_decision import (
 
 
 ORCHESTRATOR_NAME = "orchestrator_agent"
-ORCHESTRATOR_VERSION = "0.4.0"
+ORCHESTRATOR_VERSION = "0.5.0"
 
 
 class OrchestratorError(Exception):
