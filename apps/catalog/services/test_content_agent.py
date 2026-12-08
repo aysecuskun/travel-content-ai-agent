@@ -84,6 +84,31 @@ class ContentAgentTests(SimpleTestCase):
             llm_client=client,
         )
 
+    @patch(
+        "apps.catalog.services.content_agent.generate_content_draft"
+    )
+    def test_quality_feedback_is_forwarded(self, mock_generate):
+        mock_generate.return_value = self.generation_result
+        feedback = [{
+            "instruction": "Kaynak alıntısını düzelt.",
+            "reason": "Alıntı kaynak metninde bulunamadı.",
+            "related_finding_codes": ["CONTENT_CITATION_INTEGRITY_STORY"],
+            "priority": "HIGH",
+        }]
+
+        ContentAgent().generate_content(
+            self.discovery_run,
+            self.catalog_item,
+            feedback=feedback,
+        )
+
+        mock_generate.assert_called_once_with(
+            discovery_run=self.discovery_run,
+            catalog_item=self.catalog_item,
+            llm_client=None,
+            feedback=feedback,
+        )
+
     def test_invalid_discovery_run_is_rejected(self):
         with self.assertRaises(ContentAgentError):
             ContentAgent().generate_content(
