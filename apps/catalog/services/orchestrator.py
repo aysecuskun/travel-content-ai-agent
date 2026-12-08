@@ -409,26 +409,180 @@ class Orchestrator:
 
         quality_requires_review = False
 
-        for draft in content_drafts:
-            quality_result = self._run_quality(
-                discovery_run=discovery_run,
-                draft=draft,
-                workflow_id=workflow_id,
-                iteration=state.iteration,
-                agent_results=agent_results,
-                workflow_state=state,
-            )
+        for original_draft in content_drafts:
+            active_draft = original_draft
 
-            if quality_result is None:
-                quality_requires_review = True
-                continue
+            while True:
+                quality_result = self._run_quality(
+                    discovery_run=discovery_run,
+                    draft=active_draft,
+                    workflow_id=workflow_id,
+                    iteration=state.iteration,
+                    agent_results=agent_results,
+                    workflow_state=state,
+                )
 
-            decision = str(
-                quality_result.decision
-            ).upper()
+                if quality_result is None:
+                    quality_requires_review = True
+                    break
 
-            if decision != "PASS":
-                quality_requires_review = True
+                quality_execution = next(
+                    (
+                        item for item in reversed(agent_results)
+                        if (
+                            item.agent_name == "quality_agent"
+                            and item.subject_id == str(active_draft.pk)
+                            and item.iteration == state.iteration
+                        )
+                    ),
+                    None,
+                )
+                decision = str(quality_result.decision).upper()
+                action = (
+                    quality_execution.output.get("orchestrator_action")
+                    if quality_execution is not None
+                    else None
+                )
+
+                if action == "STOP_WORKFLOW":
+                    reason = (
+                        "Quality Agent kritik bir FAIL kararı verdi. "
+                        "Otomatik işlem durduruldu; insan incelemesi gerekiyor."
+                    )
+                    state.status = "FAILED"
+                    state.current_stage = "COMPLETED"
+                    state.last_error = reason
+                    human_review = HumanReviewRequest(
+                        workflow_id=workflow_id,
+                        subject_type="DISCOVERY_RUN",
+                        subject_id=str(discovery_run.pk),
+                        reason=reason,
+                    )
+                    transitions.append(
+                        self._transition(
+                            workflow_id,
+                            "QUALITY",
+                            "COMPLETED",
+                            "QUALITY_FAILED",
+                            state.iteration,
+                            reason,
+                        )
+                    )
+                    result = WorkflowResult(
+                        state=state,
+                        agent_results=agent_results,
+                        transitions=transitions,
+                        human_review=human_review,
+                        publication_allowed=False,
+                    )
+                    persist_workflow_result(
+                        workflow_record,
+                        result,
+                        catalog_item_ids=[item.pk for item in catalog_items],
+                    )
+                    return result
+
+                if decision != "REWORK" or action != "ROUTE_FEEDBACK":
+                    if decision != "PASS":
+                        quality_requires_review = True
+                    break
+
+                routes = (
+                    quality_execution.output.get("routes", [])
+                    if quality_execution is not None
+                    else []
+                )
+
+                # The current Research Agent contract is a one-shot discovery
+                # operation. Do not rerun it blindly; unsupported targets are
+                # escalated for human review instead of replaying discovery.
+                if (
+                    not routes
+                    or any(
+                        route.get("target_agent") != "content_agent"
+                        for route in routes
+                    )
+                ):
+                    quality_requires_review = True
+                    break
+
+                if state.iteration_limit_reached:
+                    quality_requires_review = True
+                    break
+
+                feedback = [
+                    {
+                        "instruction": route["instruction"],
+                        "reason": route["reason"],
+                        "related_finding_codes": route.get(
+                            "related_finding_codes", []
+                        ),
+                        "priority": route.get("priority", "MEDIUM"),
+                    }
+                    for route in routes
+                ]
+                next_iteration = state.iteration + 1
+
+                transitions.append(
+                    self._transition(
+                        workflow_id,
+                        "QUALITY",
+                        "CONTENT",
+                        "QUALITY_REWORK",
+                        state.iteration,
+                        "Quality geri bildirimi Content Agent'a yönlendirildi.",
+                    )
+                )
+
+                content_result = self._run_content(
+                    discovery_run=discovery_run,
+                    catalog_item=active_draft.catalog_item,
+                    workflow_id=workflow_id,
+                    iteration=next_iteration,
+                    agent_results=agent_results,
+                    feedback=feedback,
+                )
+
+                if content_result is None:
+                    quality_requires_review = True
+                    break
+
+                try:
+                    revised_draft = ContentDraft.objects.get(
+                        pk=content_result.draft_id,
+                        discovery_run=discovery_run,
+                        catalog_item=active_draft.catalog_item,
+                    )
+                except ContentDraft.DoesNotExist:
+                    quality_requires_review = True
+                    self._record_failure(
+                        agent_results=agent_results,
+                        workflow_id=workflow_id,
+                        agent_name="content_agent",
+                        subject_type="CATALOG_ITEM",
+                        subject_id=active_draft.catalog_item_id,
+                        iteration=next_iteration,
+                        error_code="REWORK_DRAFT_NOT_FOUND",
+                        error_message=(
+                            "Content Agent yeni taslak döndürdü ancak "
+                            "taslak veritabanında bulunamadı."
+                        ),
+                    )
+                    break
+
+                state.iteration = next_iteration
+                state.current_stage = "QUALITY"
+                transitions.append(
+                    self._transition(
+                        workflow_id,
+                        "CONTENT",
+                        "QUALITY",
+                        "AGENT_COMPLETED",
+                        state.iteration,
+                        "Düzeltilmiş taslak yeniden kalite değerlendirmesine gönderildi.",
+                    )
+                )
+                active_draft = revised_draft
 
         # Any failed specialist execution must also be visible
         # in the final human review decision.
@@ -713,14 +867,16 @@ class Orchestrator:
         workflow_id,
         iteration,
         agent_results,
+        feedback=None,
     ):
-        """Generate content for one CatalogItem."""
+        """Generate content for one CatalogItem, optionally applying Quality feedback."""
 
         try:
             result = self.content_agent.generate_content(
                 discovery_run=discovery_run,
                 catalog_item=catalog_item,
                 llm_client=self.content_llm_client,
+                feedback=feedback,
             )
 
             agent_results.append(
