@@ -6,7 +6,12 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from apps.catalog.contracts.orchestrator import AgentExecutionResult
-from apps.catalog.models import CatalogItem, ContentDraft, DiscoveryRun
+from apps.catalog.models import (
+    CatalogItem,
+    ContentDraft,
+    DiscoveryRun,
+    OrchestratorWorkflow,
+)
 from apps.catalog.services.orchestrator import Orchestrator
 
 
@@ -50,6 +55,20 @@ class OrchestratorQualityRoutingTests(TestCase):
         )
 
     def content_result(self, *, iteration, agent_results, feedback=None, **kwargs):
+        workflow = OrchestratorWorkflow.objects.get(
+            workflow_id=kwargs["workflow_id"]
+        )
+        self.assertEqual(
+            workflow.status,
+            OrchestratorWorkflow.Status.RUNNING,
+        )
+        self.assertEqual(workflow.current_stage, "CONTENT")
+        self.assertTrue(
+            any(
+                result["agent_name"] == "research_agent"
+                for result in workflow.agent_results
+            )
+        )
         draft = ContentDraft.objects.create(
             discovery_run=self.run_record,
             catalog_item=self.item,
