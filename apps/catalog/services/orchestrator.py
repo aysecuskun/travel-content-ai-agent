@@ -180,6 +180,12 @@ class Orchestrator:
                 iteration=state.iteration,
                 agent_results=agent_results,
             )
+            self._checkpoint(
+                workflow_record=workflow_record,
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+            )
 
         if research_result is None:
             state.status = "FAILED"
@@ -285,6 +291,13 @@ class Orchestrator:
         )
 
         state.current_stage = "CONTENT"
+        self._checkpoint(
+            workflow_record=workflow_record,
+            state=state,
+            agent_results=agent_results,
+            transitions=transitions,
+            catalog_item_ids=[item.pk for item in catalog_items],
+        )
 
         content_drafts = []
 
@@ -295,6 +308,13 @@ class Orchestrator:
                 workflow_id=workflow_id,
                 iteration=state.iteration,
                 agent_results=agent_results,
+            )
+            self._checkpoint(
+                workflow_record=workflow_record,
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+                catalog_item_ids=[item.pk for item in catalog_items],
             )
 
             if content_result is None:
@@ -324,6 +344,13 @@ class Orchestrator:
                 continue
 
             content_drafts.append(draft)
+            self._checkpoint(
+                workflow_record=workflow_record,
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+                catalog_item_ids=[item.pk for item in catalog_items],
+            )
 
         if not content_drafts:
             result = self._finish_without_drafts(
@@ -351,6 +378,13 @@ class Orchestrator:
             )
 
             state.current_stage = "IMAGE"
+            self._checkpoint(
+                workflow_record=workflow_record,
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+                catalog_item_ids=[item.pk for item in catalog_items],
+            )
 
             # Image processing is only necessary for items
             # that have a successfully persisted content draft.
@@ -361,6 +395,13 @@ class Orchestrator:
                     workflow_id=workflow_id,
                     iteration=state.iteration,
                     agent_results=agent_results,
+                )
+                self._checkpoint(
+                    workflow_record=workflow_record,
+                    state=state,
+                    agent_results=agent_results,
+                    transitions=transitions,
+                    catalog_item_ids=[item.pk for item in catalog_items],
                 )
 
             transitions.append(
@@ -406,6 +447,13 @@ class Orchestrator:
             )
 
         state.current_stage = "QUALITY"
+        self._checkpoint(
+            workflow_record=workflow_record,
+            state=state,
+            agent_results=agent_results,
+            transitions=transitions,
+            catalog_item_ids=[item.pk for item in catalog_items],
+        )
 
         quality_requires_review = False
 
@@ -420,6 +468,13 @@ class Orchestrator:
                     iteration=state.iteration,
                     agent_results=agent_results,
                     workflow_state=state,
+                )
+                self._checkpoint(
+                    workflow_record=workflow_record,
+                    state=state,
+                    agent_results=agent_results,
+                    transitions=transitions,
+                    catalog_item_ids=[item.pk for item in catalog_items],
                 )
 
                 if quality_result is None:
@@ -533,6 +588,15 @@ class Orchestrator:
                         "Quality geri bildirimi Content Agent'a yönlendirildi.",
                     )
                 )
+                state.iteration = next_iteration
+                state.current_stage = "CONTENT"
+                self._checkpoint(
+                    workflow_record=workflow_record,
+                    state=state,
+                    agent_results=agent_results,
+                    transitions=transitions,
+                    catalog_item_ids=[item.pk for item in catalog_items],
+                )
 
                 content_result = self._run_content(
                     discovery_run=discovery_run,
@@ -543,6 +607,13 @@ class Orchestrator:
                     feedback=feedback,
                 )
 
+                self._checkpoint(
+                    workflow_record=workflow_record,
+                    state=state,
+                    agent_results=agent_results,
+                    transitions=transitions,
+                    catalog_item_ids=[item.pk for item in catalog_items],
+                )
                 if content_result is None:
                     quality_requires_review = True
                     break
@@ -570,7 +641,6 @@ class Orchestrator:
                     )
                     break
 
-                state.iteration = next_iteration
                 state.current_stage = "QUALITY"
                 transitions.append(
                     self._transition(
@@ -583,6 +653,13 @@ class Orchestrator:
                     )
                 )
                 active_draft = revised_draft
+                self._checkpoint(
+                    workflow_record=workflow_record,
+                    state=state,
+                    agent_results=agent_results,
+                    transitions=transitions,
+                    catalog_item_ids=[item.pk for item in catalog_items],
+                )
 
         # Any failed specialist execution must also be visible
         # in the final human review decision.
@@ -726,6 +803,29 @@ class Orchestrator:
                 )
             record.refresh_from_db()
             return record
+
+    @staticmethod
+    def _checkpoint(
+        *,
+        workflow_record,
+        state,
+        agent_results,
+        transitions,
+        catalog_item_ids=None,
+    ):
+        """Persist the latest safe workflow snapshot while execution is active."""
+
+        snapshot = WorkflowResult(
+            state=state,
+            agent_results=agent_results,
+            transitions=transitions,
+            publication_allowed=False,
+        )
+        persist_workflow_result(
+            workflow_record,
+            snapshot,
+            catalog_item_ids=catalog_item_ids,
+        )
 
     @staticmethod
     def _validate_request(request):
