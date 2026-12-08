@@ -2,13 +2,17 @@
 # Content Agent
 
 **Component:** Content Agent  
-**Version:** 0.1.0  
+**Version:** 0.2.0  
 **Status:** Implemented  
 **Primary Service:** `apps/catalog/services/content_generator.py`
 
 ---
 
 # 1. English Documentation
+
+## Quality feedback and revisions
+
+Quality Agent tarafından yönlendirilen düzeltme talimatları Content Generator prompt'una aktarılabilir. Yeniden üretim yeni bir ContentDraft sürümü oluşturur; önceki taslak korunur ve yeni taslak `pending_review` durumunda kalır.
 
 ## 1.1. Purpose
 
