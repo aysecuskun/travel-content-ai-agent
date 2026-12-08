@@ -220,11 +220,11 @@ class OrchestratorIntegrationTests(TestCase):
         self.assertIsNotNone(result.human_review)
 
         self.assertIn(
-            "Otomatik içerik düzeltmesi yapılmadı.",
+            "ek işlem gerektiren",
             result.human_review.reason,
         )
 
-        # REWORK does not automatically invoke Content Agent again.
+        # A mocked Quality result without a persisted route is safely escalated.
         self.assertEqual(mock_content.call_count, 2)
         self.assertEqual(mock_quality.call_count, 2)
 
