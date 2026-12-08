@@ -347,7 +347,7 @@ flowchart TD
 
     DECISION -->|REVIEW| HUMAN
     DECISION -->|PASS| HUMAN
-    DECISION -->|FAIL| STOP
+    DECISION -->|FAIL| HUMAN
 
     HUMAN --> APPROVAL
     APPROVAL -->|Approved| END
@@ -940,7 +940,7 @@ flowchart TD
 
     DECISION -->|REVIEW| HUMAN
     DECISION -->|PASS| HUMAN
-    DECISION -->|FAIL| STOP
+    DECISION -->|FAIL| HUMAN
 
     HUMAN --> APPROVAL
     APPROVAL -->|Onaylandı| END
@@ -949,7 +949,7 @@ flowchart TD
 
 **Uygulama notu:** Research, Candidate Review, Content, isteğe bağlı Image/Copyright, Quality ve Human Review aşamaları geliştirilmiş Orchestrator tarafından koordine edilir. Otomatik olarak yalnızca Content hedefli REWORK desteklenir; desteklenmeyen rotalar insan incelemesine aktarılır.
 
-Diyagram, her destinasyonun mutlaka bütün ajanlardan geçmesi gerektiği anlamına da gelmez. Nihai yönlendirme kuralları Orchestrator geliştirilirken belirlenecektir.
+Diyagram, her destinasyonun mutlaka bütün ajanlardan geçmesi gerektiği anlamına da gelmez. Güncel yönlendirme kuralları geliştirilmiş Orchestrator ve istek seçenekleri tarafından belirlenir.
 
 ## 6. Ajanlar Arası İletişim ve Veri Sözleşmeleri
 
