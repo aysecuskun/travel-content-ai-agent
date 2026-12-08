@@ -78,12 +78,15 @@ class ContentAgent:
             )
 
         try:
-            result = generate_content_draft(
-                discovery_run=discovery_run,
-                catalog_item=catalog_item,
-                llm_client=llm_client,
-                feedback=feedback,
-            )
+            generation_kwargs = {
+                "discovery_run": discovery_run,
+                "catalog_item": catalog_item,
+                "llm_client": llm_client,
+            }
+            if feedback:
+                generation_kwargs["feedback"] = feedback
+
+            result = generate_content_draft(**generation_kwargs)
 
         except ContentGenerationError as exc:
             raise ContentAgentError(
