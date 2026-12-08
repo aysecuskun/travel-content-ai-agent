@@ -7,10 +7,14 @@ from urllib.parse import urlparse
 from apps.catalog.models import DiscoverySourceResult
 
 
-RULES_VERSION = "1.0"
+RULES_VERSION = "1.1"
 
 RELEVANCE_ACCEPT_THRESHOLD = Decimal("0.650")
 RELEVANCE_REVIEW_THRESHOLD = Decimal("0.350")
+
+# Only sources at or above this baseline may support automatic candidate generation.
+# This is a source-type heuristic, not factual verification.
+CANDIDATE_SOURCE_RELIABILITY_THRESHOLD = Decimal("0.650")
 
 
 # Otomatik sınıflandırmada kullanılacak bilinen alan adları.
@@ -61,6 +65,32 @@ RELIABILITY_SCORES = {
     DiscoverySourceResult.SourceType.USER_GENERATED: Decimal("0.300"),
     DiscoverySourceResult.SourceType.OTHER: Decimal("0.500"),
 }
+
+
+def is_candidate_source_eligible(source):
+    """Return whether a processed source meets the candidate-generation baseline."""
+
+    if not isinstance(source, DiscoverySourceResult):
+        return False
+
+    if source.status != DiscoverySourceResult.Status.PROCESSED:
+        return False
+
+    if not isinstance(source.content, str) or not source.content.strip():
+        return False
+
+    if not isinstance(source.source_url, str) or not source.source_url.strip():
+        return False
+
+    try:
+        reliability = Decimal(str(source.reliability_score))
+    except (TypeError, ValueError, ArithmeticError):
+        return False
+
+    return (
+        reliability.is_finite()
+        and CANDIDATE_SOURCE_RELIABILITY_THRESHOLD <= reliability <= Decimal("1")
+    )
 
 
 def normalize_text(value):
@@ -316,6 +346,12 @@ def evaluate_source(
                 "Kaynak türü için tanımlanmış başlangıç puanı kullanıldı."
             ),
             "is_verified_fact": False,
+            "candidate_eligible": (
+                reliability_score >= CANDIDATE_SOURCE_RELIABILITY_THRESHOLD
+            ),
+            "candidate_eligibility_threshold": str(
+                CANDIDATE_SOURCE_RELIABILITY_THRESHOLD
+            ),
         },
         "domain": domain,
         "provider_score_note": (

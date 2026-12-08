@@ -2,7 +2,7 @@
 # Research Agent
 
 **Project:** Travel Content AI Agent  
-**Document Version:** 1.0.0  
+**Document Version:** 1.1.0  
 **Agent Version:** 1.0.0  
 **Last Updated:** 2026-12-06  
 **Status:** Implemented
@@ -96,6 +96,8 @@ Relevant source statuses include:
 
 A source that fails collection or evaluation must not be treated as a successfully processed research source.
 
+The `processed` status primarily records successful relevance processing; it does not by itself mean the source is eligible for candidate generation. Candidate eligibility is checked separately using the reliability threshold and content/URL requirements.
+
 ## 6. Source Classification
 
 Sources are classified to make their origin and characteristics explicit.
@@ -143,6 +145,8 @@ Factors may include:
 - Consistency with other available sources
 
 Reliability is an evaluation result, not an absolute guarantee that every statement in a source is correct.
+
+The current implementation uses a conservative source-type baseline, not a claim-level fact checker. Unknown domains receive the `OTHER` classification and a baseline score of `0.500`. Candidate generation requires a processed source with a reliability score of at least `0.650`. This threshold is a configurable policy constant in the evaluator and is not proof of factual accuracy.
 
 ### 7.3 Separation of Evaluation Responsibilities
 
@@ -421,6 +425,8 @@ Araştırma sonuçları keşif ve araştırma veri modelleri aracılığıyla ka
 
 Toplanması veya değerlendirilmesi başarısız olan bir kaynak, başarıyla işlenmiş araştırma kaynağı olarak değerlendirilmemelidir.
 
+`processed` durumu öncelikle ilgililik değerlendirmesinin tamamlandığını belirtir; tek başına kaynağın aday üretiminde kullanılabileceği anlamına gelmez. Aday uygunluğu, güvenilirlik eşiği ile içerik ve URL koşulları ayrıca kontrol edilerek belirlenir.
+
 ## 6. Kaynak Sınıflandırması
 
 Kaynaklar, kökenlerini ve özelliklerini açıkça tanımlamak amacıyla sınıflandırılır.
@@ -468,6 +474,8 @@ Dikkate alınabilecek faktörler:
 - Mevcut diğer kaynaklarla tutarlılığı
 
 Güvenilirlik bir değerlendirme sonucudur. Kaynaktaki her ifadenin doğru olduğuna dair mutlak garanti değildir.
+
+Mevcut uygulama, iddia düzeyinde doğrulama değil, kaynak türüne dayalı ihtiyatlı bir başlangıç puanı kullanır. Bilinmeyen alan adları `OTHER` olarak sınıflandırılır ve `0.500` başlangıç puanı alır. Aday üretimi için kaynağın `processed` olması ve güvenilirlik puanının en az `0.650` olması gerekir. Bu eşik evaluator içindeki politika sabitidir; bilginin doğruluğunu kanıtlamaz.
 
 ### 7.3 Değerlendirme Sorumluluklarının Ayrılması
 

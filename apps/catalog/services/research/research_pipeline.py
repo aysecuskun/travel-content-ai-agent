@@ -7,6 +7,7 @@ from apps.catalog.models import DiscoverySourceResult
 
 from .source_collector import collect_sources
 from .source_evaluator import evaluate_source
+from .source_evaluator import is_candidate_source_eligible
 from .tavily_client import TavilySearchClient
 
 
@@ -250,7 +251,10 @@ def run_research_pipeline(
 
                 content = evaluated_source.content or ""
 
-                if len(content) < max_content_length:
+                if (
+                    is_candidate_source_eligible(evaluated_source)
+                    and len(content) < max_content_length
+                ):
                     eligible_sources.append(evaluated_source)
 
             elif (

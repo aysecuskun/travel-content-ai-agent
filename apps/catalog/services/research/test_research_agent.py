@@ -34,6 +34,7 @@ class ResearchAgentTests(TestCase):
             source_url="https://example.com/galata",
             source_title="Galata Tower",
             content="Galata Tower is a historical landmark in Istanbul.",
+            reliability_score="0.800",
             status=DiscoverySourceResult.Status.PROCESSED,
             collected_at=timezone.now(),
         )
@@ -239,6 +240,67 @@ class ResearchAgentTests(TestCase):
             result.status,
             "completed_with_warnings",
         )
+
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "process_discovery_candidates"
+    )
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "generate_candidates"
+    )
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "run_research_pipeline"
+    )
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "OpenAIJSONClient"
+    )
+    def test_low_reliability_source_does_not_initialize_openai(
+        self,
+        mock_openai_client,
+        mock_pipeline,
+        mock_generate,
+        mock_discovery,
+    ):
+        """Weak sources are retained for traceability but do not trigger an LLM call."""
+
+        self.source.reliability_score = "0.500"
+        self.source.save(update_fields=["reliability_score"])
+
+        mock_pipeline.return_value = self.research_result
+        mock_generate.return_value = SimpleNamespace(
+            candidates=[],
+            errors=["Aday üretimi için kullanılabilir kaynak bulunamadı."],
+        )
+        mock_discovery.return_value = SimpleNamespace(
+            candidates_found=0,
+            candidates_created=0,
+            duplicates_found=0,
+            failed_candidates=0,
+            created_items=[],
+            matched_items=[],
+            reviews=[],
+            errors=[],
+        )
+
+        result = self.run_agent()
+
+        mock_openai_client.assert_not_called()
+        mock_generate.assert_called_once_with(
+            llm_client=None,
+            subject="Galata Kulesi",
+            country="Türkiye",
+            city="İstanbul",
+            item_type="destination",
+            sources=[self.source],
+        )
+        mock_discovery.assert_called_once_with(
+            discovery_run=self.discovery_run,
+            candidates=[],
+        )
+        self.assertEqual(result.status, "completed_with_warnings")
 
     @patch(
         "apps.catalog.services.research.research_agent."

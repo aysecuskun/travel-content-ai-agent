@@ -12,6 +12,7 @@ from apps.catalog.models import (
     DiscoverySourceResult,
 )
 from apps.catalog.services.candidate_validator import DiscoveryCandidate
+from apps.catalog.services.research.source_evaluator import is_candidate_source_eligible
 
 
 class LLMClient(Protocol):
@@ -112,13 +113,7 @@ def _prepare_source_data(sources):
         if not isinstance(source, DiscoverySourceResult):
             continue
 
-        if source.status != DiscoverySourceResult.Status.PROCESSED:
-            continue
-
-        if not source.content or not source.content.strip():
-            continue
-
-        if not source.source_url:
+        if not is_candidate_source_eligible(source):
             continue
 
         source_data.append({
