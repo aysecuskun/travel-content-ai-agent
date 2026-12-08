@@ -18,6 +18,8 @@ from apps.catalog.models import (
 )
 from apps.catalog.services.discovery_runner import (
     process_discovery_candidates,
+    release_discovery_run,
+    start_discovery_run,
 )
 from apps.catalog.services.research.candidate_generator import (
     generate_candidates,
@@ -34,7 +36,7 @@ from apps.catalog.services.research.source_evaluator import (
 
 
 RESEARCH_AGENT_NAME = "research_agent"
-RESEARCH_AGENT_VERSION = "0.1.0"
+RESEARCH_AGENT_VERSION = "0.2.0"
 
 
 class ResearchAgentError(Exception):
@@ -111,7 +113,7 @@ def _validate_discovery_run(discovery_run):
 
     if discovery_run.item_type != DiscoveryRun.ItemType.DESTINATION:
         raise ValueError(
-            "Research Agent v0.1.0 yalnızca destinasyon "
+            "Research Agent v0.2.0 yalnızca destinasyon "
             "keşif çalışmalarını destekler."
         )
 
@@ -186,13 +188,15 @@ def run_research_agent(
 
     Workflow:
         1. Validate the DiscoveryRun and input.
-        2. Collect, evaluate and extract research sources.
-        3. Generate candidates from eligible sources.
-        4. Persist candidates and their source evidence.
-        5. Return a structured result for Orchestrator.
+        2. Atomically claim the Run before any external API call.
+        3. Collect, evaluate and extract research sources.
+        4. Generate candidates from eligible sources.
+        5. Persist candidates and their source evidence.
+        6. Return a structured result for Orchestrator.
 
-    DiscoveryRunner owns the DiscoveryRun state transition from
-    PENDING to RUNNING and then COMPLETED or FAILED.
+    DiscoveryRunner owns the Run lifecycle. A pre-persistence research error
+    releases the claim back to PENDING so the workflow can be retried.
+    Candidate persistence errors are handled by DiscoveryRunner as FAILED.
 
     ResearchAgent does not approve candidates or authorize publication.
     """
@@ -204,6 +208,10 @@ def run_research_agent(
         subject_name=subject_name,
         alternative_names=alternative_names,
     )
+
+    # Claim the run before Search/Evaluate/Extract. The conditional database
+    # update inside this helper ensures that only one caller can proceed.
+    start_discovery_run(discovery_run)
 
     result = ResearchAgentResult(
         discovery_run_id=discovery_run.pk,
@@ -244,39 +252,29 @@ def run_research_agent(
         )
 
         result.candidate_generation_result = candidate_result
+        candidate_payloads = candidate_result.candidates
 
-        # DiscoveryRunner also closes an empty discovery run correctly.
-        # This keeps DiscoveryRun state ownership in one existing service.
+    except Exception as exc:
+        # No candidate persistence has started yet. Release the atomic claim
+        # and preserve the established retry behavior for upstream failures.
+        release_discovery_run(discovery_run.pk)
+        discovery_run.refresh_from_db()
+
+        if isinstance(exc, ResearchAgentError):
+            raise
+
+        raise ResearchAgentError(
+            "Research Agent iş akışı tamamlanamadı."
+        ) from exc
+
+    try:
+        # The Run was already claimed before external work. DiscoveryRunner
+        # now processes candidates without attempting a second PENDING claim.
         discovery_result = process_discovery_candidates(
             discovery_run=discovery_run,
-            candidates=candidate_result.candidates,
+            candidates=candidate_payloads,
+            run_already_started=True,
         )
-
-        result.discovery_result = discovery_result
-        result.created_items = discovery_result.created_items
-        result.matched_items = discovery_result.matched_items
-        result.reviews = discovery_result.reviews
-
-        result.errors.extend(
-            research_result.evaluation_errors
-        )
-
-        if research_result.extract_error:
-            result.errors.append({
-                "stage": "extract",
-                "error": research_result.extract_error,
-            })
-
-        result.errors.extend(candidate_result.errors)
-        result.errors.extend(discovery_result.errors)
-
-        if (
-            discovery_result.failed_candidates
-            or result.errors
-        ):
-            result.status = "completed_with_warnings"
-
-        return result
 
     except Exception as exc:
         if isinstance(exc, ResearchAgentError):
@@ -285,3 +283,29 @@ def run_research_agent(
         raise ResearchAgentError(
             "Research Agent iş akışı tamamlanamadı."
         ) from exc
+
+    result.discovery_result = discovery_result
+    result.created_items = discovery_result.created_items
+    result.matched_items = discovery_result.matched_items
+    result.reviews = discovery_result.reviews
+
+    result.errors.extend(
+        research_result.evaluation_errors
+    )
+
+    if research_result.extract_error:
+        result.errors.append({
+            "stage": "extract",
+            "error": research_result.extract_error,
+        })
+
+    result.errors.extend(candidate_result.errors)
+    result.errors.extend(discovery_result.errors)
+
+    if (
+        discovery_result.failed_candidates
+        or result.errors
+    ):
+        result.status = "completed_with_warnings"
+
+    return result

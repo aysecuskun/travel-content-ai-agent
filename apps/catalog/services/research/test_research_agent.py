@@ -93,7 +93,15 @@ class ResearchAgentTests(TestCase):
     ):
         """Pipeline, candidate generation and persistence order is stable."""
 
-        mock_pipeline.return_value = self.research_result
+        def pipeline_after_claim(**kwargs):
+            self.discovery_run.refresh_from_db()
+            self.assertEqual(
+                self.discovery_run.status,
+                DiscoveryRun.Status.RUNNING,
+            )
+            return self.research_result
+
+        mock_pipeline.side_effect = pipeline_after_claim
         mock_generate.return_value = self.candidate_result
         mock_discovery.return_value = self.discovery_result
 
@@ -125,6 +133,7 @@ class ResearchAgentTests(TestCase):
         mock_discovery.assert_called_once_with(
             discovery_run=self.discovery_run,
             candidates=self.candidate_result.candidates,
+            run_already_started=True,
         )
 
         self.assertIs(
@@ -234,6 +243,7 @@ class ResearchAgentTests(TestCase):
         mock_discovery.assert_called_once_with(
             discovery_run=self.discovery_run,
             candidates=[],
+            run_already_started=True,
         )
 
         self.assertEqual(
@@ -299,6 +309,7 @@ class ResearchAgentTests(TestCase):
         mock_discovery.assert_called_once_with(
             discovery_run=self.discovery_run,
             candidates=[],
+            run_already_started=True,
         )
         self.assertEqual(result.status, "completed_with_warnings")
 
@@ -364,11 +375,32 @@ class ResearchAgentTests(TestCase):
         "apps.catalog.services.research.research_agent."
         "run_research_pipeline"
     )
+    def test_stale_pending_instance_cannot_claim_a_running_database_run(
+        self,
+        mock_pipeline,
+    ):
+        """The database claim rejects a second caller before API work."""
+
+        # Keep the in-memory object PENDING while another caller claims the
+        # persisted row. The conditional UPDATE must reject this stale object.
+        DiscoveryRun.objects.filter(pk=self.discovery_run.pk).update(
+            status=DiscoveryRun.Status.RUNNING
+        )
+
+        with self.assertRaises(ValueError):
+            self.run_agent()
+
+        mock_pipeline.assert_not_called()
+
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "run_research_pipeline"
+    )
     def test_unsupported_item_type_is_rejected_before_pipeline(
         self,
         mock_pipeline,
     ):
-        """Version 0.1.0 supports destination discovery only."""
+        """Version 0.2.0 supports destination discovery only."""
 
         self.discovery_run.item_type = DiscoveryRun.ItemType.FOOD
         self.discovery_run.save(update_fields=["item_type"])
@@ -466,6 +498,34 @@ class ResearchAgentTests(TestCase):
             "Discovery warning",
             result.errors,
         )
+
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "generate_candidates"
+    )
+    @patch(
+        "apps.catalog.services.research.research_agent."
+        "run_research_pipeline"
+    )
+    def test_candidate_generation_error_releases_run_for_retry(
+        self,
+        mock_pipeline,
+        mock_generate,
+    ):
+        mock_pipeline.return_value = self.research_result
+        mock_generate.side_effect = RuntimeError(
+            "Candidate generation failure"
+        )
+
+        with self.assertRaises(ResearchAgentError):
+            self.run_agent(llm_client=Mock())
+
+        self.discovery_run.refresh_from_db()
+        self.assertEqual(
+            self.discovery_run.status,
+            DiscoveryRun.Status.PENDING,
+        )
+        self.assertIsNone(self.discovery_run.started_at)
 
     @patch(
         "apps.catalog.services.research.research_agent."

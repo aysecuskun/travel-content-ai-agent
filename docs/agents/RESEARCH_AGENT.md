@@ -2,9 +2,9 @@
 # Research Agent
 
 **Project:** Travel Content AI Agent  
-**Document Version:** 1.1.0  
-**Agent Version:** 1.0.0  
-**Last Updated:** 2026-12-06  
+**Document Version:** 1.2.0  
+**Agent Version:** 0.2.0  
+**Last Updated:** 2026-12-08  
 **Status:** Implemented
 
 ---
@@ -225,6 +225,10 @@ The system maintains a distinction between:
 
 This structure helps preserve research history and prevents repeated discovery operations from unnecessarily duplicating catalog items.
 
+Within one DiscoveryRun, an exact source URL is stored only once. Duplicate results from the same provider response are skipped, and a source saved by an earlier attempt is reused on retry. The same URL may still be stored independently in a different DiscoveryRun so that each run retains its own research history.
+
+The Research Agent claims a DiscoveryRun atomically before Search, Evaluate, or Extract calls begin. If an error occurs before candidate persistence starts, the claim is released and the run returns to PENDING for a safe retry. Once candidate processing begins, DiscoveryRunner remains responsible for completing or failing the run.
+
 The resulting research records can be referenced by downstream content generation and quality assessment.
 
 Traceability is important because a generated statement should be connected to the research material that supports it.
@@ -257,11 +261,9 @@ It does not independently repeat source relevance or reliability evaluation.
 
 ### 11.4 Orchestrator
 
-The Orchestrator is a planned component.
+The Orchestrator coordinates the multi-agent workflow and invokes the Research Agent during the research stage. It decides which downstream stage receives the result and routes unresolved candidate reviews to human review.
 
-In the target architecture, it will coordinate when the Research Agent is invoked and determine which component should receive its output next.
-
-The Research Agent does not currently manage this overall workflow.
+The Research Agent remains focused on destination research and does not manage the overall multi-agent workflow.
 
 ## 12. Error Handling
 
@@ -277,7 +279,10 @@ Examples include:
 | Source is irrelevant | Reject or exclude it according to evaluation rules. |
 | Source reliability is insufficient | Do not present it as dependable research material. |
 | Evaluation cannot be completed | Preserve the incomplete or failed state. |
-| Provider request fails | Record the provider-related failure. |
+| Provider request fails | Record the provider-related failure and release the pre-persistence Run claim to PENDING so the operation can be retried. |
+| Another process already claimed the Run | Reject the second start before making external API calls. |
+| A pre-persistence pipeline or candidate-generation error occurs | Release the Run claim to PENDING; do not create a second source row when the same URL is encountered on retry. |
+| Candidate persistence fails after processing starts | Let DiscoveryRunner record the Run as FAILED. |
 
 A technical error must not be silently converted into a successful research result.
 
@@ -291,8 +296,10 @@ The Research Agent and its supporting services should be validated through tests
 - Reliability evaluation
 - Source status transitions
 - Persistence behavior
-- Error handling
-- Duplicate prevention
+- Error handling and retry release behavior
+- Atomic Run claiming before external API calls
+- Duplicate URL handling within one DiscoveryRun
+- Reuse of existing source records on retry
 - Data handoff to downstream components
 
 Tests should verify both successful processing and failure scenarios.
@@ -318,7 +325,7 @@ Potential improvements include:
 
 - Additional discovery providers.
 - Better multilingual source discovery.
-- Improved source deduplication.
+- Canonical URL deduplication across equivalent URL forms.
 - Cross-source contradiction detection.
 - More detailed source provenance.
 - Research coverage analysis.
@@ -554,6 +561,10 @@ Sistem aşağıdaki kayıtları birbirinden ayrı tutar:
 
 Bu yapı araştırma geçmişinin korunmasına yardımcı olur ve tekrarlanan keşif işlemlerinin katalogda gereksiz yere yinelenen kayıtlar oluşturmasını önler.
 
+Aynı DiscoveryRun içinde aynı kaynak URL'si yalnızca bir kez kaydedilir. Aynı sağlayıcı yanıtındaki tekrarlar atlanır; önceki bir denemede kaydedilmiş kaynak ise yeniden denemede tekrar kullanılır. Farklı DiscoveryRun kayıtları aynı URL'yi bağımsız olarak saklayabilir; böylece her çalışmanın araştırma geçmişi korunur.
+
+Research Agent, Search, Evaluate veya Extract çağrıları başlamadan önce DiscoveryRun kaydını atomik olarak sahiplenir. Aday kayıt işlemi başlamadan önce hata oluşursa sahiplik bırakılır ve Run güvenli yeniden deneme için PENDING durumuna döner. Aday işleme başladıktan sonra Run'ın tamamlanması veya başarısız olması DiscoveryRunner'ın sorumluluğunda kalır.
+
 Ortaya çıkan araştırma kayıtları, sonraki içerik üretimi ve kalite değerlendirmesi süreçlerinde referans olarak kullanılabilir.
 
 İzlenebilirlik önemlidir; çünkü üretilen bir ifade, onu destekleyen araştırma materyaliyle ilişkilendirilebilmelidir.
@@ -586,11 +597,9 @@ Kaynak ilgililiği veya güvenilirliği değerlendirmesini bağımsız olarak te
 
 ### 11.4 Orchestrator
 
-Orchestrator planlanan bir bileşendir.
+Orchestrator çok ajanlı iş akışını koordine eder ve araştırma aşamasında Research Agent'ı çalıştırır. Sonucun hangi sonraki aşamaya aktarılacağını belirler ve çözümlenmemiş aday incelemelerini insan incelemesine yönlendirir.
 
-Hedef mimaride Research Agent'ın ne zaman çalıştırılacağını koordine edecek ve çıktısının sonraki hangi bileşene aktarılacağını belirleyecektir.
-
-Research Agent şu anda genel iş akışını kendisi yönetmez.
+Research Agent destinasyon araştırmasına odaklanır ve genel çok ajanlı iş akışını yönetmez.
 
 ## 12. Hata Yönetimi
 
@@ -606,7 +615,10 @@ Araştırma işlemleri başarılı, reddedilmiş ve başarısız sonuçları bir
 | Kaynak ilgisiz | Değerlendirme kurallarına göre reddedilir veya kapsam dışında bırakılır. |
 | Kaynak güvenilirliği yetersiz | Güvenilir araştırma materyali olarak sunulmaz. |
 | Değerlendirme tamamlanamıyor | Eksik veya başarısız durum korunur. |
-| Sağlayıcı isteği başarısız | Sağlayıcı kaynaklı hata kaydedilir. |
+| Sağlayıcı isteği başarısız | Sağlayıcı kaynaklı hata kaydedilir ve işlem öncesi Run sahipliği yeniden deneme için PENDING durumuna bırakılır. |
+| Run başka bir işlem tarafından zaten sahiplenilmiş | İkinci başlatma, harici API çağrıları yapılmadan reddedilir. |
+| Pipeline veya aday üretiminde, kayıt aşamasından önce hata oluşur | Run sahipliği PENDING durumuna bırakılır; aynı URL yeniden geldiğinde ikinci kaynak kaydı oluşturulmaz. |
+| Aday kayıt işlemi başladıktan sonra hata oluşur | DiscoveryRunner Run durumunu FAILED olarak kaydeder. |
 
 Teknik bir hata sessizce başarılı bir araştırma sonucuna dönüştürülmemelidir.
 
@@ -620,8 +632,10 @@ Research Agent ve destekleyici servisleri aşağıdaki konuları kapsayan testle
 - Güvenilirlik değerlendirmesi
 - Kaynak durum geçişleri
 - Veri saklama davranışı
-- Hata yönetimi
-- Yinelenen kayıtların önlenmesi
+- Hata yönetimi ve yeniden deneme için Run sahipliğinin bırakılması
+- Harici API çağrılarından önce atomik Run sahiplenme
+- Aynı DiscoveryRun içindeki yinelenen URL davranışı
+- Yeniden denemede mevcut kaynak kayıtlarının kullanılması
 - Sonraki bileşenlere veri aktarımı
 
 Testler hem başarılı işlem senaryolarını hem de hata durumlarını doğrulamalıdır.
@@ -647,7 +661,7 @@ Olası geliştirmeler:
 
 - Ek keşif sağlayıcıları.
 - Daha iyi çok dilli kaynak keşfi.
-- Geliştirilmiş kaynak tekilleştirme.
+- Eşdeğer URL biçimleri arasında kanonik URL tekilleştirmesi.
 - Kaynaklar arası çelişki tespiti.
 - Daha ayrıntılı kaynak köken bilgileri.
 - Araştırma kapsamı analizi.

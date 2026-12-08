@@ -97,12 +97,91 @@ def _mark_run_failed(discovery_run_id, error_message):
     )
 
 
-def process_discovery_candidates(discovery_run, candidates):
+def start_discovery_run(discovery_run):
+    """
+    Run'ı PENDING durumundan RUNNING durumuna atomik olarak geçirir.
+
+    Bu fonksiyon Search/Evaluate/Extract gibi pahalı dış işlemlerden önce
+    çağrılabilir. Koşullu UPDATE, aynı Run'ı iki işlemin sahiplenmesini önler.
+    """
+    if not isinstance(discovery_run, DiscoveryRun):
+        raise TypeError(
+            "discovery_run, DiscoveryRun nesnesi olmalıdır."
+        )
+
+    if discovery_run.pk is None:
+        raise ValueError(
+            "Keşif çalışması önce veritabanına kaydedilmelidir."
+        )
+
+    started_at = timezone.now()
+
+    with transaction.atomic():
+        updated_count = DiscoveryRun.objects.filter(
+            pk=discovery_run.pk,
+            status=DiscoveryRun.Status.PENDING,
+        ).update(
+            status=DiscoveryRun.Status.RUNNING,
+            started_at=started_at,
+            completed_at=None,
+            candidates_found=0,
+            candidates_created=0,
+            duplicates_found=0,
+            failed_candidates=0,
+            summary="",
+            updated_at=started_at,
+        )
+
+    if updated_count != 1:
+        raise ValueError(
+            "Bu keşif çalışması başlatılamadı. "
+            "Yalnızca PENDING durumundaki Run'lar başlatılabilir."
+        )
+
+    discovery_run.refresh_from_db()
+    return discovery_run
+
+
+def release_discovery_run(discovery_run_id):
+    """
+    Aday işleme başlamadan önceki bir hata durumunda Run sahipliğini bırakır.
+
+    Yalnızca henüz sayaçları değişmemiş RUNNING kayıtları PENDING'e döner.
+    Aday işleme başladıktan sonraki hatalar Discovery Runner tarafından FAILED
+    olarak yönetilir ve bu fonksiyon onları geri almaz.
+    """
+    released_at = timezone.now()
+
+    updated_count = DiscoveryRun.objects.filter(
+        pk=discovery_run_id,
+        status=DiscoveryRun.Status.RUNNING,
+        candidates_found=0,
+        candidates_created=0,
+        duplicates_found=0,
+        failed_candidates=0,
+    ).update(
+        status=DiscoveryRun.Status.PENDING,
+        started_at=None,
+        completed_at=None,
+        summary="",
+        updated_at=released_at,
+    )
+
+    return updated_count == 1
+
+
+def process_discovery_candidates(
+    discovery_run,
+    candidates,
+    *,
+    run_already_started=False,
+):
     """
     Keşif adaylarını sırayla işler.
 
-    Run yalnızca PENDING durumundayken başlatılabilir.
-    Başlatma işlemi atomiktir.
+    Varsayılan olarak Run atomik biçimde başlatılır. Research Agent,
+    dış araştırma çağrılarından önce Run'ı başlattıysa run_already_started=True
+    ile mevcut RUNNING sahipliği kullanılır.
 
     Her adayın kayıt, puanlama ve sayaç güncellemesi
     aynı transaction içerisinde yürütülür.
@@ -129,34 +208,19 @@ def process_discovery_candidates(discovery_run, candidates):
     result = DiscoveryRunResult()
 
     # --------------------------------------------------------
-    # 1. RUN'I ATOMİK OLARAK BAŞLAT
+    # 1. RUN SAHİPLİĞİNİ DOĞRULA / BAŞLAT
     # --------------------------------------------------------
 
-    started_at = timezone.now()
+    if run_already_started:
+        discovery_run.refresh_from_db()
 
-    with transaction.atomic():
-        updated_count = DiscoveryRun.objects.filter(
-            pk=discovery_run_id,
-            status=DiscoveryRun.Status.PENDING,
-        ).update(
-            status=DiscoveryRun.Status.RUNNING,
-            started_at=started_at,
-            completed_at=None,
-            candidates_found=0,
-            candidates_created=0,
-            duplicates_found=0,
-            failed_candidates=0,
-            summary="",
-            updated_at=started_at,
-        )
-
-    if updated_count != 1:
-        raise ValueError(
-            "Bu keşif çalışması başlatılamadı. "
-            "Yalnızca PENDING durumundaki Run'lar başlatılabilir."
-        )
-
-    discovery_run.refresh_from_db()
+        if discovery_run.status != DiscoveryRun.Status.RUNNING:
+            raise ValueError(
+                "Önceden başlatılmış keşif çalışması RUNNING "
+                "durumunda olmalıdır."
+            )
+    else:
+        start_discovery_run(discovery_run)
 
     # --------------------------------------------------------
     # 2. ADAYLARI İŞLE
