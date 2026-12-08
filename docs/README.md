@@ -77,9 +77,9 @@ Each agent has a separate document describing its purpose, responsibilities, bou
 | Image Agent | [IMAGE_AGENT.md](agents/IMAGE_AGENT.md) | Implemented |
 | Copyright Agent | [COPYRIGHT_AGENT.md](agents/COPYRIGHT_AGENT.md) | Implemented |
 | Quality Agent | [QUALITY_AGENT.md](agents/QUALITY_AGENT.md) | Implemented |
-| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Implemented — initial workflow coordination |
+| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Implemented — durable checkpoints, Candidate Review continuation, bounded Content rework, human-review routing |
 
-**Note:** The Orchestrator Agent has an initial implementation. Automated feedback-driven rework and broader recovery behavior remain subject to the documented implementation scope and tests.
+**Note:** The Orchestrator supports bounded Content-only quality rework and Candidate Review continuation. Stale workflow recovery quarantines records for human review; it is not automatic crash-resume.
 
 ## 5. Supporting Modules
 
@@ -229,9 +229,9 @@ Her ajan için amacı, sorumlulukları, sınırları, girdileri, çıktıları v
 | Image Agent | [IMAGE_AGENT.md](agents/IMAGE_AGENT.md) | Geliştirildi |
 | Copyright Agent | [COPYRIGHT_AGENT.md](agents/COPYRIGHT_AGENT.md) | Geliştirildi |
 | Quality Agent | [QUALITY_AGENT.md](agents/QUALITY_AGENT.md) | Geliştirildi |
-| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Geliştirildi — ilk iş akışı koordinasyonu |
+| Orchestrator Agent | [ORCHESTRATOR_AGENT.md](agents/ORCHESTRATOR_AGENT.md) | Geliştirildi — kalıcı checkpoint, Candidate Review sonrası devam, sınırlı Content düzeltmesi ve insan incelemesine yönlendirme |
 
-**Not:** Orchestrator Agent'ın ilk uygulaması bulunmaktadır. Otomatik geri bildirim tabanlı yeniden çalışma ve daha kapsamlı hata kurtarma davranışları, dokümante edilen kapsam ve testlere göre ayrıca ele alınmaktadır.
+**Not:** Orchestrator, Content Agent'a yönelik sınırlı kalite düzeltmesini ve Candidate Review sonrasında devamı destekler. Eski workflow kayıtları otomatik devam ettirilmez; insan incelemesine alınır.
 
 ## 5. Destekleyici Modüller
 
