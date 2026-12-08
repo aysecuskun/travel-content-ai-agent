@@ -249,7 +249,7 @@ class OrchestratorEndToEndTests(TestCase):
             OrchestratorWorkflow.Status.WAITING_FOR_REVIEW,
         )
         self.assertEqual(workflow.current_stage, "HUMAN_REVIEW")
-        self.assertFalse(workflow.publication_allowed)
+        self.assertIsNone(workflow.human_review.get("publication_allowed"))
         self.assertEqual(workflow.catalog_item_ids, [item.pk])
 
         self.discovery_run.refresh_from_db()
