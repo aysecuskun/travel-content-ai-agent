@@ -17,10 +17,6 @@ class FakeAPIError(Exception):
         self.status_code = status_code
 
 
-class TimeoutErrorForTest(Exception):
-    pass
-
-
 class ApiRetryTests(SimpleTestCase):
     def test_transient_http_status_is_retryable(self):
         for status_code in (408, 425, 429, 500, 502, 503, 504):
@@ -41,7 +37,7 @@ class ApiRetryTests(SimpleTestCase):
                 )
 
     def test_timeout_is_retryable(self):
-        self.assertTrue(is_transient_api_error(TimeoutErrorForTest()))
+        self.assertTrue(is_transient_api_error(TimeoutError()))
 
     def test_operation_succeeds_after_transient_failures(self):
         operation = Mock(
