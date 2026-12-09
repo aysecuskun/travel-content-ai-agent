@@ -32,6 +32,37 @@ class OrchestratorWorkflowRecoveryTests(TestCase):
 
     def test_stale_running_workflow_is_quarantined_for_human_review(self):
         workflow = self.make_workflow()
+        workflow.iteration = 2
+        workflow.catalog_item_ids = [11, 12]
+        workflow.agent_results = [
+            {
+                "workflow_id": str(workflow.workflow_id),
+                "agent_name": "research_agent",
+                "status": "SUCCESS",
+                "subject_type": "DISCOVERY_RUN",
+                "subject_id": str(self.discovery_run.pk),
+                "iteration": 0,
+                "output": {"discovery_run_id": self.discovery_run.pk},
+            }
+        ]
+        workflow.transitions = [
+            {
+                "workflow_id": str(workflow.workflow_id),
+                "from_stage": "RESEARCH",
+                "to_stage": "CONTENT",
+                "reason": "AGENT_COMPLETED",
+                "iteration": 0,
+                "details": "Research completed.",
+            }
+        ]
+        workflow.save(
+            update_fields=[
+                "iteration",
+                "catalog_item_ids",
+                "agent_results",
+                "transitions",
+            ]
+        )
         cutoff = timezone.now() + timedelta(seconds=1)
 
         recovered = recover_stale_workflows(stale_before=cutoff)
@@ -54,24 +85,38 @@ class OrchestratorWorkflowRecoveryTests(TestCase):
         self.assertIn("otomatik yeniden", workflow.human_review["reason"])
         self.assertIn("IMAGE", workflow.human_review["reason"])
         self.assertTrue(workflow.last_error)
-        self.assertEqual(len(workflow.transitions), 1)
+        self.assertEqual(len(workflow.transitions), 2)
         self.assertEqual(
-            workflow.transitions[0]["from_stage"],
+            workflow.transitions[-1]["from_stage"],
             "IMAGE",
         )
         self.assertEqual(
-            workflow.transitions[0]["to_stage"],
+            workflow.transitions[-1]["to_stage"],
             "HUMAN_REVIEW",
         )
         self.assertEqual(
-            workflow.transitions[0]["reason"],
+            workflow.transitions[-1]["reason"],
             "ERROR",
         )
         self.assertEqual(
-            workflow.transitions[0]["iteration"],
+            workflow.transitions[-1]["iteration"],
             workflow.iteration,
         )
-        self.assertIn("IMAGE", workflow.transitions[0]["details"])
+        self.assertIn("IMAGE", workflow.transitions[-1]["details"])
+        self.assertEqual(workflow.iteration, 2)
+        self.assertEqual(workflow.catalog_item_ids, [11, 12])
+        self.assertEqual(len(workflow.agent_results), 1)
+        self.assertEqual(workflow.agent_results[0]["agent_name"], "research_agent")
+        self.assertEqual(len(workflow.transitions), 2)
+        self.assertEqual(
+            workflow.transitions[0]["reason"],
+            "AGENT_COMPLETED",
+        )
+
+        # Recovery is idempotent for an already quarantined record.
+        self.assertEqual(recover_stale_workflows(stale_before=cutoff), [])
+        workflow.refresh_from_db()
+        self.assertEqual(len(workflow.transitions), 2)
 
     def test_recovery_does_not_change_non_running_workflows(self):
         waiting = self.make_workflow(

@@ -9,6 +9,7 @@ business logic or granting publication permission. It executes bounded
 Content Agent revisions when Quality feedback targets that agent.
 """
 
+import logging
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -56,8 +57,10 @@ from apps.catalog.services.orchestrator_quality_decision import (
 )
 
 
+logger = logging.getLogger(__name__)
+
 ORCHESTRATOR_NAME = "orchestrator_agent"
-ORCHESTRATOR_VERSION = "0.5.0"
+ORCHESTRATOR_VERSION = "0.6.0"
 
 
 class OrchestratorError(Exception):
@@ -91,10 +94,50 @@ class Orchestrator:
         self.quality_agent = QualityAgent()
 
     def run(self, request, *, resume_workflow_id=None):
-        """Execute a workflow or safely resume it after candidate review."""
+        """Execute a workflow and quarantine unexpected runtime failures."""
 
         request = self._validate_request(request)
         discovery_run = self._get_discovery_run(request.discovery_run_id)
+        workflow_id = str(resume_workflow_id or uuid4())
+
+        try:
+            return self._run_workflow(
+                request,
+                discovery_run,
+                workflow_id,
+                resume_workflow_id=resume_workflow_id,
+            )
+        except Exception as exc:
+            logger.exception(
+                "Unexpected Orchestrator failure; quarantining workflow %s.",
+                workflow_id,
+            )
+            workflow_record = OrchestratorWorkflow.objects.filter(
+                workflow_id=workflow_id
+            ).first()
+            if (
+                workflow_record is None
+                or workflow_record.status != OrchestratorWorkflow.Status.RUNNING
+            ):
+                raise
+
+            result = self._quarantine_unexpected_failure(
+                workflow_record=workflow_record,
+                error=exc,
+            )
+            if result is None:
+                raise
+            return result
+
+    def _run_workflow(
+        self,
+        request,
+        discovery_run,
+        workflow_id,
+        *,
+        resume_workflow_id=None,
+    ):
+        """Execute a validated workflow or its Candidate Review continuation."""
 
         if resume_workflow_id is not None:
             workflow_record = self._claim_workflow_for_resume(
@@ -156,7 +199,6 @@ class Orchestrator:
                 update_fields=["current_stage", "status", "updated_at"]
             )
         else:
-            workflow_id = str(uuid4())
             state = WorkflowState(
                 workflow_id=workflow_id,
                 status="RUNNING",
@@ -725,6 +767,79 @@ class Orchestrator:
             catalog_item_ids=[item.pk for item in catalog_items],
         )
         return result
+
+    @staticmethod
+    def _quarantine_unexpected_failure(*, workflow_record, error):
+        """Persist unexpected runtime failures for human inspection.
+
+        This is not a retry or resume operation. The latest persisted
+        checkpoint is retained because the failed stage may already have
+        produced external side effects.
+        """
+
+        with transaction.atomic():
+            record = (
+                OrchestratorWorkflow.objects.select_for_update()
+                .get(pk=workflow_record.pk)
+            )
+            if record.status != OrchestratorWorkflow.Status.RUNNING:
+                return None
+
+            workflow_id = str(record.workflow_id)
+            previous_stage = record.current_stage
+            error_code = type(error).__name__
+            last_error = (
+                "Orchestrator beklenmeyen bir çalışma zamanı hatasıyla "
+                f"karşılaştı ({error_code}). Workflow otomatik "
+                "tekrar çalıştırılmadı; son checkpoint insan "
+                "incelemesi için korundu."
+            )
+            agent_results = [
+                AgentExecutionResult.model_validate(item)
+                for item in (record.agent_results or [])
+            ]
+            transitions = [
+                WorkflowTransition.model_validate(item)
+                for item in (record.transitions or [])
+            ]
+            transitions.append(
+                WorkflowTransition(
+                    workflow_id=workflow_id,
+                    from_stage=previous_stage,
+                    to_stage="HUMAN_REVIEW",
+                    reason="ERROR",
+                    iteration=record.iteration,
+                    details=last_error,
+                )
+            )
+
+            state = WorkflowState(
+                workflow_id=workflow_id,
+                status="WAITING_FOR_REVIEW",
+                current_stage="HUMAN_REVIEW",
+                iteration=record.iteration,
+                max_iterations=record.max_iterations,
+                last_error=last_error,
+            )
+            human_review = HumanReviewRequest(
+                workflow_id=workflow_id,
+                subject_type="DISCOVERY_RUN",
+                subject_id=str(record.discovery_run_id),
+                reason=last_error,
+            )
+            result = WorkflowResult(
+                state=state,
+                agent_results=agent_results,
+                transitions=transitions,
+                human_review=human_review,
+                publication_allowed=False,
+            )
+            persist_workflow_result(
+                record,
+                result,
+                catalog_item_ids=record.catalog_item_ids,
+            )
+            return result
 
     def resume_after_candidate_reviews(self, workflow_id, request):
         """Resume a paused workflow after every candidate review is resolved."""

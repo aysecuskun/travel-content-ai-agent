@@ -389,6 +389,65 @@ class OrchestratorTests(TestCase):
         self.assertFalse(result.publication_allowed)
 
 
+    @patch.object(Orchestrator, "_collect_catalog_items")
+    @patch.object(Orchestrator, "_run_research")
+    def test_unexpected_workflow_error_is_quarantined_with_checkpoint(
+        self,
+        mock_research,
+        mock_collect_items,
+    ):
+        def research_side_effect(
+            *,
+            discovery_run,
+            workflow_id,
+            iteration,
+            agent_results,
+        ):
+            agent_results.append(
+                AgentExecutionResult(
+                    workflow_id=workflow_id,
+                    agent_name="research_agent",
+                    status="SUCCESS",
+                    subject_type="DISCOVERY_RUN",
+                    subject_id=str(discovery_run.pk),
+                    iteration=iteration,
+                    output={"discovery_run_id": discovery_run.pk},
+                )
+            )
+            return self.build_research_result([self.catalog_item])
+
+        mock_research.side_effect = research_side_effect
+        mock_collect_items.side_effect = RuntimeError(
+            "unexpected orchestration failure"
+        )
+
+        result = self.orchestrator.run(self.build_request())
+
+        self.assertEqual(result.state.status, "WAITING_FOR_REVIEW")
+        self.assertEqual(result.state.current_stage, "HUMAN_REVIEW")
+        self.assertIn("RuntimeError", result.state.last_error)
+        self.assertFalse(result.publication_allowed)
+        self.assertEqual(len(result.agent_results), 1)
+        self.assertEqual(result.agent_results[0].agent_name, "research_agent")
+        self.assertEqual(result.agent_results[0].status, "SUCCESS")
+        self.assertEqual(len(result.transitions), 1)
+        self.assertEqual(result.transitions[0].from_stage, "RESEARCH")
+        self.assertEqual(result.transitions[0].to_stage, "HUMAN_REVIEW")
+        self.assertEqual(result.transitions[0].reason, "ERROR")
+
+        workflow = OrchestratorWorkflow.objects.get(
+            workflow_id=result.state.workflow_id
+        )
+        self.assertEqual(
+            workflow.status,
+            OrchestratorWorkflow.Status.WAITING_FOR_REVIEW,
+        )
+        self.assertEqual(workflow.current_stage, "HUMAN_REVIEW")
+        self.assertEqual(len(workflow.agent_results), 1)
+        self.assertTrue(workflow.last_error)
+        mock_research.assert_called_once()
+        mock_collect_items.assert_called_once()
+
     def _run_research_with_mock_result(self, research_result):
         with patch(
             "apps.catalog.services.orchestrator.run_research_agent",

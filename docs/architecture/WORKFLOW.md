@@ -396,8 +396,8 @@ flowchart TD
     F["Structured Feedback"]
     G["Content-only route and iteration check"]
     H["Human Review"]
-    I["Continue Workflow"]
-    J["Stop Workflow"]
+    I["Manual checkpoint and side-effect reconciliation"]
+    J["No generic workflow resume or restart API"]
 
     A --> B
     B --> C
@@ -413,11 +413,11 @@ flowchart TD
     E -->|REVIEW| H
     E -->|FAIL| H
 
-    H -->|Approved| I
-    H -->|Rejected| J
+    H --> I
+    I --> J
 ```
 
-This diagram describes the implemented feedback loop. Automatic rework is supported only for Content-targeted feedback within the iteration limit; unsupported routes are escalated.
+This diagram describes the implemented feedback loop. Automatic rework is supported only for Content-targeted feedback within the iteration limit; unsupported routes are escalated. The Human Review node is an operational review gate, not a generic approve/reject/continue API. Only the separate Candidate Review continuation path is implemented.
 
 ### 7.2 Iteration and Retry Controls
 
@@ -427,7 +427,8 @@ The Orchestrator enforces:
 - Maximum retry count
 - Clear stop conditions
 - Error classification
-- Duplicate execution prevention
+- Atomic claiming of a pending DiscoveryRun and Candidate Review continuation
+- No global idempotency guarantee across all workflow stages
 - Workflow state consistency
 - Human escalation rules
 
@@ -448,7 +449,9 @@ It is particularly important when:
 - Quality results require human interpretation
 - A final publication decision is needed
 
-The system should preserve the assessment and evidence history so that reviewers can understand why a decision was made.
+The system preserves the latest persisted checkpoint, agent results, and transition history so that reviewers can inspect the last known state. A process interruption between an external side effect and its checkpoint may require manual reconciliation.
+
+There is no generic human decision API to approve, reject, restart, or resume every interrupted workflow. The implemented continuation method is limited to workflows paused at the Candidate Review gate. Stale recovery is a quarantine operation and must only be invoked after confirming that the worker is no longer active.
 
 A technical assessment must not be presented as legal approval.
 
@@ -685,7 +688,7 @@ flowchart TD
     H["Kalite Değerlendirmesi"]
     I{"Kalite Kararı"}
     J["İnsan İncelemesi"]
-    K["Ek Düzeltme"]
+    K["Content Agent için sınırlı otomatik düzeltme"]
     L["Durdur veya Reddet"]
 
     A --> B
@@ -702,10 +705,10 @@ flowchart TD
     I -->|REWORK| K
     I -->|FAIL| L
 
-    K -.->|"Manuel veya gelecekte koordine edilecek düzeltme"| F
+    K -->|"İterasyon sınırı içinde"| F
 ```
 
-**Uygulama notu:** Destinasyon içeriği için kalite değerlendirmesi geliştirilmiştir. Otomatik düzeltme bağlantısı gelecekte hedeflenen bir iş akışı yeteneğidir; mevcut otomatik tekrar mekanizması değildir.
+**Uygulama notu:** Quality Agent yalnızca değerlendirme ve geri bildirim üretir. Orchestrator, yalnızca Content Agent'ı hedefleyen REWORK kararlarını tanımlı iterasyon sınırı içinde yeniden içerik üretimine yönlendirir. Research, Image, Copyright veya karma rotalar otomatik tekrar çalıştırılmaz; insan incelemesine aktarılır.
 
 ## 5. Görsel Keşfi ve Telif Hakkı İş Akışı
 

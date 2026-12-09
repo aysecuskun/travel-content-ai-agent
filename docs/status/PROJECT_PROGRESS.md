@@ -2,7 +2,7 @@
 # Project Progress Report
 
 **Document Version:** 1.0.0  
-**Last Updated:** 6 December 2026  
+**Last Updated:** 9 December 2026  
 **Project:** Travel Content AI Agent  
 **Status:** Specialist agents and destination Orchestrator implemented; final audit and release preparation in progress
 
@@ -39,11 +39,11 @@ The public-facing travel product, Seyahat Ajandası, is a separate project and i
 | Image Agent | Implemented | Image discovery and rights-evidence handoff |
 | Copyright Agent | Implemented | Structured copyright risk assessment |
 | Quality Agent | Implemented | Destination content quality assessment |
-| Orchestrator Agent | Implemented | Durable workflow checkpoints, Candidate Review continuation, bounded Content rework and human-review routing |
-| End-to-End Workflow | Implemented and tested | Real-agent destination path; 721 catalog tests passed locally on 8 December 2026 |
+| Orchestrator Agent | Implemented | Durable checkpoints, unexpected-error quarantine, stale-workflow recovery, Candidate Review continuation, bounded Content rework and human-review routing |
+| End-to-End Workflow | Implemented and tested | Real-agent destination path; 740 full-suite tests passed locally on 9 December 2026 before this change set; rerun required after this commit |
 | Creator / Photographer Registry | Future phase | Creator attribution and visibility |
 
-**Current milestone:** Orchestrator durability and end-to-end validation are complete. The current milestone is the comprehensive final audit, documentation consistency, deployment configuration review, and release preparation.
+**Current milestone:** System verification, integration testing and reliability validation are in progress. The current milestone is the comprehensive final audit, documentation consistency, deployment configuration review, and release preparation.
 
 ## 3. Implemented Components
 
@@ -237,7 +237,7 @@ Additional checks reported during development:
 
 **Important:** These test counts belong to different development checkpoints and must not be added together to represent a current full-suite test count.
 
-**Pre-audit baseline verification (8 December 2026):** before the final-audit environment and documentation updates, the full `apps.catalog` suite completed with 721 tests passing. Django checks and migration checks also passed. The updated branch must be rerun locally before it is considered verified.
+**Full-suite baseline verification (9 December 2026):** the user reported that `python manage.py test` completed with 740 tests passing and Django system checks clean before the changes in this commit. The new error-quarantine and recovery regression tests have not yet been run locally; this commit must be verified with the focused Orchestrator tests, the full `python manage.py test` suite, and `python manage.py check`.
 
 ## 6. Current Limitations
 
@@ -306,9 +306,9 @@ The project aims to demonstrate more than the use of AI models. It focuses on th
 # Proje İlerleme Raporu
 
 **Doküman Versiyonu:** 1.0.0  
-**Son Güncelleme:** 6 Aralık 2026  
+**Son Güncelleme:** 9 Aralık 2026  
 **Proje:** Travel Content AI Agent  
-**Durum:** Uzman ajanlar ve destinasyon Orchestrator geliştirildi; son denetim ve yayına hazırlık sürüyor
+**Durum:** Uzman ajanlar ve destinasyon Orchestrator geliştirildi; sistem doğrulama, entegrasyon testleri, güvenilirlik denetimi ve yayına hazırlık sürüyor
 
 ---
 
@@ -343,11 +343,11 @@ Kullanıcıya yönelik seyahat ürünü Seyahat Ajandası ayrı bir projedir. Bu
 | Image Agent | Tamamlandı | Görsel keşfi ve hak kanıtlarının aktarımı |
 | Copyright Agent | Tamamlandı | Yapılandırılmış telif riski değerlendirmesi |
 | Quality Agent | Tamamlandı | Destinasyon içeriği kalite değerlendirmesi |
-| Orchestrator Agent | Geliştirildi | Kalıcı workflow checkpoint'leri, Candidate Review sonrası devam, sınırlı Content düzeltmesi ve insan incelemesine yönlendirme |
-| Uçtan Uca İş Akışı | Geliştirildi ve test edildi | Gerçek ajanlarla destinasyon akışı; 8 Aralık 2026 tarihinde yerel olarak 721 catalog testi başarılı |
+| Orchestrator Agent | Geliştirildi | Kalıcı checkpoint'ler, beklenmeyen hata karantinası, stale workflow kurtarma, Candidate Review sonrası devam, sınırlı Content düzeltmesi ve insan incelemesine yönlendirme |
+| Uçtan Uca İş Akışı | Geliştirildi ve test edildi | Gerçek ajanlarla destinasyon akışı; bu değişikliklerden önce 9 Aralık 2026 tarihinde kullanıcı tarafından 740 tam testin başarılı olduğu bildirildi; commit sonrası tekrar doğrulanmalı |
 | Creator / Photographer Registry | Gelecek aşama | Üretici katkılarının ve atıfların görünür kılınması |
 
-**Mevcut kilometre taşı:** Orchestrator dayanıklılığı ve uçtan uca doğrulama tamamlandı. Şu anda kapsamlı son denetim, dokümantasyon tutarlılığı, dağıtım yapılandırması ve yayına hazırlık aşamasındayız.
+**Mevcut kilometre taşı:** Sistem doğrulama, entegrasyon testleri ve güvenilirlik denetimi sürüyor. Kapsamlı son denetim, dokümantasyon tutarlılığı, dağıtım yapılandırması ve yayına hazırlık devam ediyor.
 
 ## 3. Tamamlanan Bileşenler
 
@@ -541,7 +541,7 @@ Geliştirme sırasında ayrıca bildirilen kontroller:
 
 **Önemli:** Bu test sayıları farklı geliştirme kontrol noktalarına aittir. Güncel tam test paketi sonucu gibi değerlendirilmemeli ve birleştirilerek tek bir toplam test sayısı olarak sunulmamalıdır.
 
-**Son denetim öncesi temel doğrulama (8 Aralık 2026):** son denetimdeki ortam ve dokümantasyon değişikliklerinden önce `apps.catalog` test paketi 721 test ile başarıyla tamamlandı. Django ve migration kontrolleri de başarılıydı. Güncellenmiş branch, doğrulanmış kabul edilmeden önce yerel ortamda yeniden test edilmelidir.
+**Tam test paketi temel doğrulaması (9 Aralık 2026):** kullanıcı, bu commit'teki değişikliklerden önce `python manage.py test` komutunun 740 test ile başarılı tamamlandığını ve Django sistem kontrolünün temiz olduğunu bildirdi. Yeni hata-karantina ve recovery regresyon testleri henüz yerel olarak çalıştırılmadı. Bu commit doğrulanmadan önce odaklı Orchestrator testleri, tam `python manage.py test` paketi ve `python manage.py check` yeniden çalıştırılmalıdır.
 
 ## 6. Mevcut Sınırlamalar
 

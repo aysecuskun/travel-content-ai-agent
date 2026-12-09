@@ -68,10 +68,13 @@ def persist_workflow_result(
 def recover_stale_workflows(*, stale_before, batch_size=100):
     """Move stale RUNNING workflows to human review without replaying agents.
 
+    Call this only after independently confirming that the worker process
+    is no longer active; a healthy long-running call can also look stale.
     A worker may have stopped after an external side effect but before its
     result was checkpointed. Replaying such a stage automatically could
     duplicate discovery, image searches, or generated drafts. Recovery
     therefore quarantines stale executions for explicit human inspection.
+    This does not provide a generic workflow resume or global idempotency.
     """
 
     if stale_before is None:
