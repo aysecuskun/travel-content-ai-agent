@@ -746,3 +746,83 @@ class OrchestratorIntegrationTests(TestCase):
             "IMAGE_AGENT_FAILED",
         )
         self.assertIn("boş sonuç", image_failure.error_message)
+
+
+    def test_content_agent_empty_result_is_recorded_as_failure(self):
+        self.orchestrator.content_agent.generate_content = Mock(
+            return_value=None
+        )
+        agent_results = []
+
+        result = self.orchestrator._run_content(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="empty-content-result",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(len(agent_results), 1)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "CONTENT_AGENT_FAILED",
+        )
+        self.assertIn("boş sonuç", agent_results[0].error_message)
+
+    def test_content_agent_result_with_invalid_draft_id_is_rejected(self):
+        self.orchestrator.content_agent.generate_content = Mock(
+            return_value=SimpleNamespace(
+                catalog_item_id=self.item_one.pk,
+                draft_id="not-an-id",
+                used_source_ids=[],
+                skipped_source_count=0,
+                message="Invalid test result",
+            )
+        )
+        agent_results = []
+
+        result = self.orchestrator._run_content(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="invalid-content-draft-id",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "CONTENT_AGENT_FAILED",
+        )
+        self.assertIn("draft_id", agent_results[0].error_message)
+
+    def test_content_agent_result_for_another_catalog_item_is_rejected(self):
+        self.orchestrator.content_agent.generate_content = Mock(
+            return_value=SimpleNamespace(
+                catalog_item_id=self.item_two.pk,
+                draft_id=1,
+                used_source_ids=[],
+                skipped_source_count=0,
+                message="Wrong item",
+            )
+        )
+        agent_results = []
+
+        result = self.orchestrator._run_content(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="wrong-content-item",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "CONTENT_AGENT_FAILED",
+        )
+        self.assertIn("farklı bir CatalogItem", agent_results[0].error_message)
