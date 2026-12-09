@@ -956,6 +956,52 @@ class ContentDraft(models.Model):
         return f"{subject} - İçerik v{self.version}"
 
 
+class ContentDraftReview(models.Model):
+    """Immutable human decision record for a generated content draft."""
+
+    class Decision(models.TextChoices):
+        APPROVED = "approved", "Onaylandı"
+        REJECTED = "rejected", "Reddedildi"
+        CHANGES_REQUESTED = "changes_requested", "Revizyon istendi"
+
+    content_draft = models.ForeignKey(
+        ContentDraft, on_delete=models.PROTECT, related_name="reviews",
+        verbose_name="İçerik taslağı",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        related_name="content_draft_reviews", verbose_name="İncelemeyi yapan",
+    )
+    decision = models.CharField(
+        max_length=30, choices=Decision.choices, verbose_name="İnceleme kararı",
+    )
+    review_note = models.TextField(blank=True, verbose_name="İnceleme notu")
+    content_snapshot = models.JSONField(
+        default=dict, verbose_name="İnceleme anındaki içerik",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="İnceleme zamanı")
+
+    class Meta:
+        verbose_name = "İçerik taslağı incelemesi"
+        verbose_name_plural = "İçerik taslağı incelemeleri"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["content_draft", "-created_at"], name="content_draft_review_idx"),
+            models.Index(fields=["decision", "-created_at"], name="content_review_decision_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValueError("İçerik inceleme kayıtları değiştirilemez.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("İçerik inceleme kayıtları silinemez.")
+
+    def __str__(self):
+        return f"{self.content_draft} - {self.get_decision_display()} - {self.created_at:%Y-%m-%d %H:%M}"
+
+
 # ============================================================
 # 7. IMAGE SEARCH RUN
 # ============================================================
@@ -1395,15 +1441,22 @@ class ImageCandidate(models.Model):
             .first()
         )
 
-        if latest_copyright_review is not None:
-            if (
-                latest_copyright_review.decision
-                == ImageCopyrightReview.Decision.REJECTED
-            ):
-                return False
+        # Explicit human approval is mandatory and must match current metadata.
+        if latest_copyright_review is None:
+            return False
 
-            if latest_copyright_review.metadata_snapshot != current_snapshot:
-                return False
+        if (
+            latest_copyright_review.decision
+            != ImageCopyrightReview.Decision.APPROVED
+        ):
+            return False
+
+        if self.copyright_status != self.CopyrightStatus.APPROVED:
+            return False
+
+        if latest_copyright_review.metadata_snapshot != current_snapshot:
+            return False
+
 
         latest_policy_evaluation = (
             self.license_policy_evaluations
@@ -2093,3 +2146,56 @@ class OrchestratorWorkflow(models.Model):
 
     def __str__(self):
         return f"{self.workflow_id} - {self.status}"
+
+
+class OrchestratorWorkflowReview(models.Model):
+    """Immutable human decision record for a workflow review request."""
+
+    class Decision(models.TextChoices):
+        APPROVED = "APPROVED", "Onaylandı"
+        REJECTED = "REJECTED", "Reddedildi"
+        CHANGES_REQUESTED = "CHANGES_REQUESTED", "Revizyon istendi"
+
+    workflow = models.ForeignKey(
+        OrchestratorWorkflow,
+        on_delete=models.PROTECT,
+        related_name="human_review_decisions",
+        verbose_name="İş akışı",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="orchestrator_workflow_reviews",
+        verbose_name="İncelemeyi yapan",
+    )
+    decision = models.CharField(
+        max_length=30,
+        choices=Decision.choices,
+        verbose_name="İnceleme kararı",
+    )
+    review_note = models.TextField(blank=True, verbose_name="İnceleme notu")
+    request_snapshot = models.JSONField(
+        default=dict,
+        verbose_name="İnceleme isteğinin karar anındaki kopyası",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Karar zamanı")
+
+    class Meta:
+        verbose_name = "İş akışı insan incelemesi"
+        verbose_name_plural = "İş akışı insan incelemeleri"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["workflow", "-created_at"], name="workflow_review_history_idx"),
+            models.Index(fields=["decision", "-created_at"], name="workflow_review_decision_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValueError("İş akışı inceleme kayıtları değiştirilemez.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("İş akışı inceleme kayıtları silinemez.")
+
+    def __str__(self):
+        return f"{self.workflow.workflow_id} - {self.get_decision_display()}"

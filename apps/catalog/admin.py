@@ -11,7 +11,7 @@ from .models import (
     DiscoveryEvidence,
     DiscoveryCandidateReview,
     DiscoverySourceResult,
-    ContentDraft,
+    ContentDraft,\n    ContentDraftReview,\n    OrchestratorWorkflow,\n    OrchestratorWorkflowReview,
     ImageSearchRun,
     ImageCandidate,
     ImageCopyrightReview,
@@ -59,6 +59,22 @@ class CopyrightReviewActionForm(ActionForm):
         ),
     )
 
+class ContentDraftReviewActionForm(ActionForm):
+    review_note = forms.CharField(
+        label="İçerik inceleme notu",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2, "cols": 60}),
+        help_text="Ret ve revizyon kararlarında zorunludur.",
+    )
+
+
+class OrchestratorWorkflowReviewActionForm(ActionForm):
+    review_note = forms.CharField(
+        label="Workflow inceleme notu",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2, "cols": 60}),
+        help_text="Ret ve revizyon kararlarında zorunludur.",
+    )
 
 class CandidateReviewActionForm(ActionForm):
     review_note = forms.CharField(
@@ -422,43 +438,92 @@ class DiscoverySourceResultAdmin(admin.ModelAdmin):
 
 @admin.register(ContentDraft)
 class ContentDraftAdmin(admin.ModelAdmin):
-    list_display = (
-        "id", "get_subject", "version", "status",
-        "generation_model", "created_at",
-    )
+    action_form = ContentDraftReviewActionForm
+    actions = ("approve_content_drafts", "reject_content_drafts", "request_content_revisions")
+
+    list_display = ("id", "get_subject", "version", "status", "generation_model", "created_at")
     list_filter = ("status", "discovery_run")
-    search_fields = (
-        "story", "legends", "why_visit", "visitor_tips",
-        "discovery_run__name", "catalog_item__name",
-    )
-    readonly_fields = ("created_at", "updated_at")
+    search_fields = ("story", "legends", "why_visit", "visitor_tips", "discovery_run__name", "catalog_item__name")
+    readonly_fields = ("status", "review_note", "reviewed_at", "created_at", "updated_at")
     list_select_related = ("discovery_run", "catalog_item")
     ordering = ("-created_at",)
     list_per_page = 25
 
     fieldsets = (
-        ("İçerik İlişkileri", {
-            "fields": ("discovery_run", "catalog_item", "version", "status")
-        }),
-        ("Üretilen İçerikler", {
-            "fields": ("story", "legends", "why_visit", "visitor_tips")
-        }),
-        ("Kaynak ve Üretim Bilgileri", {
-            "fields": ("source_references", "generation_model", "prompt_version")
-        }),
-        ("Yönetici İncelemesi", {
-            "fields": ("review_note", "reviewed_at")
-        }),
-        ("Sistem Bilgileri", {
-            "fields": ("created_at", "updated_at")
-        }),
+        ("İçerik İlişkileri", {"fields": ("discovery_run", "catalog_item", "version", "status")}),
+        ("Üretilen İçerikler", {"fields": ("story", "legends", "why_visit", "visitor_tips")}),
+        ("Kaynak ve Üretim Bilgileri", {"fields": ("source_references", "generation_model", "prompt_version")}),
+        ("Yönetici İncelemesi", {"fields": ("review_note", "reviewed_at")}),
+        ("Sistem Bilgileri", {"fields": ("created_at", "updated_at")}),
     )
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj and obj.status != ContentDraft.Status.PENDING_REVIEW:
+            fields.extend([
+                "story", "legends", "why_visit", "visitor_tips",
+                "source_references", "generation_model", "prompt_version",
+                "discovery_run", "catalog_item", "version",
+            ])
+        return tuple(fields)
+
+    def _apply_review(self, request, queryset, decision):
+        from apps.catalog.services.content_review_service import review_content_draft
+        note = (request.POST.get("review_note") or "").strip()
+        succeeded = failed = 0
+        for draft in queryset.order_by("pk").iterator():
+            try:
+                review_content_draft(
+                    content_draft=draft, reviewed_by=request.user,
+                    decision=decision, review_note=note,
+                )
+                succeeded += 1
+            except (ValidationError, ValueError, TypeError) as exc:
+                failed += 1
+                self.message_user(request, f"Taslak #{draft.pk}: {exc}", level=messages.ERROR)
+        self.message_user(
+            request, f"İncelenen: {succeeded}, başarısız: {failed}.",
+            level=messages.WARNING if failed else messages.SUCCESS,
+        )
+
+    @admin.action(description="Seçilen içerik taslaklarını onayla")
+    def approve_content_drafts(self, request, queryset):
+        from apps.catalog.models import ContentDraftReview
+        self._apply_review(request, queryset, ContentDraftReview.Decision.APPROVED)
+
+    @admin.action(description="Seçilen içerik taslaklarını reddet")
+    def reject_content_drafts(self, request, queryset):
+        from apps.catalog.models import ContentDraftReview
+        self._apply_review(request, queryset, ContentDraftReview.Decision.REJECTED)
+
+    @admin.action(description="Seçilen içerikler için revizyon iste")
+    def request_content_revisions(self, request, queryset):
+        from apps.catalog.models import ContentDraftReview
+        self._apply_review(request, queryset, ContentDraftReview.Decision.CHANGES_REQUESTED)
 
     @admin.display(description="İçerik konusu")
     def get_subject(self, obj):
-        if obj.catalog_item:
-            return obj.catalog_item.name
-        return obj.discovery_run.name
+        return obj.catalog_item.name if obj.catalog_item else obj.discovery_run.name
+
+
+@admin.register(ContentDraftReview)
+class ContentDraftReviewAdmin(admin.ModelAdmin):
+    list_display = ("id", "content_draft", "decision", "reviewed_by", "created_at")
+    list_filter = ("decision", "created_at")
+    search_fields = ("content_draft__discovery_run__name", "content_draft__catalog_item__name", "reviewed_by__username", "review_note")
+    list_select_related = ("content_draft", "reviewed_by")
+    ordering = ("-created_at",)
+    readonly_fields = ("content_draft", "reviewed_by", "decision", "review_note", "content_snapshot", "created_at")
+    fields = readonly_fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 # ============================================================
@@ -945,6 +1010,101 @@ class ImageLicensePolicyEvaluationAdmin(admin.ModelAdmin):
         "created_at",
     )
 
+    fields = readonly_fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(OrchestratorWorkflow)
+class OrchestratorWorkflowAdmin(admin.ModelAdmin):
+    action_form = OrchestratorWorkflowReviewActionForm
+    actions = ("approve_workflows", "reject_workflows", "request_workflow_revisions")
+
+    list_display = ("workflow_id", "discovery_run", "status", "current_stage", "started_at")
+    list_filter = ("status", "current_stage")
+    search_fields = ("workflow_id", "discovery_run__name", "requested_by")
+    list_select_related = ("discovery_run",)
+    readonly_fields = (
+        "workflow_id", "discovery_run", "requested_by", "status",
+        "current_stage", "iteration", "max_iterations", "include_images",
+        "catalog_item_ids", "agent_results", "transitions", "human_review",
+        "last_error", "started_at", "finished_at", "updated_at",
+    )
+    fields = readonly_fields
+
+    def _apply_workflow_review(self, request, queryset, decision):
+        from apps.catalog.services.orchestrator_review_service import (
+            review_orchestrator_workflow,
+        )
+        note = (request.POST.get("review_note") or "").strip()
+        succeeded = failed = 0
+        for workflow in queryset.order_by("pk").iterator():
+            try:
+                review_orchestrator_workflow(
+                    workflow=workflow,
+                    reviewed_by=request.user,
+                    decision=decision,
+                    review_note=note,
+                )
+                succeeded += 1
+            except (ValidationError, ValueError, TypeError) as exc:
+                failed += 1
+                self.message_user(
+                    request, f"Workflow #{workflow.pk}: {exc}",
+                    level=messages.ERROR,
+                )
+        self.message_user(
+            request, f"İncelenen: {succeeded}, başarısız: {failed}.",
+            level=messages.WARNING if failed else messages.SUCCESS,
+        )
+
+    @admin.action(description="Seçilen workflow kayıtlarını onayla")
+    def approve_workflows(self, request, queryset):
+        from apps.catalog.models import OrchestratorWorkflowReview
+        self._apply_workflow_review(
+            request, queryset, OrchestratorWorkflowReview.Decision.APPROVED
+        )
+
+    @admin.action(description="Seçilen workflow kayıtlarını reddet")
+    def reject_workflows(self, request, queryset):
+        from apps.catalog.models import OrchestratorWorkflowReview
+        self._apply_workflow_review(
+            request, queryset, OrchestratorWorkflowReview.Decision.REJECTED
+        )
+
+    @admin.action(description="Seçilen workflow kayıtları için revizyon iste")
+    def request_workflow_revisions(self, request, queryset):
+        from apps.catalog.models import OrchestratorWorkflowReview
+        self._apply_workflow_review(
+            request, queryset,
+            OrchestratorWorkflowReview.Decision.CHANGES_REQUESTED,
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(OrchestratorWorkflowReview)
+class OrchestratorWorkflowReviewAdmin(admin.ModelAdmin):
+    list_display = ("id", "workflow", "decision", "reviewed_by", "created_at")
+    list_filter = ("decision", "created_at")
+    search_fields = ("workflow__workflow_id", "reviewed_by__username", "review_note")
+    list_select_related = ("workflow", "reviewed_by")
+    ordering = ("-created_at",)
+    readonly_fields = (
+        "workflow", "reviewed_by", "decision", "review_note",
+        "request_snapshot", "created_at",
+    )
     fields = readonly_fields
 
     def has_add_permission(self, request):
