@@ -69,7 +69,7 @@ class OpenAIJSONClient:
         """
         OpenAI'den JSON formatında yanıt alır.
 
-        OpenAI SDK geçici bağlantı, timeout, 429 ve 5xx hatalarında\n        en fazla iki kez yeniden dener. Agent/workflow bütünü tekrarlanmaz.
+        OpenAI SDK geçici API hatalarını en fazla iki kez yeniden dener.\n        Agent/workflow bütünü tekrarlanmaz.
         API yanıtı veritabanına veya dosyaya kaydedilmez.
         """
 
