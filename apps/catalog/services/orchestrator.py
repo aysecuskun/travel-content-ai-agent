@@ -27,6 +27,7 @@ from apps.catalog.models import (
     CatalogItem,
     ContentDraft,
     DiscoveryCandidateReview,
+    DiscoveryEvidence,
     DiscoveryRun,
     ImageSearchRun,
     OrchestratorWorkflow,
@@ -891,6 +892,11 @@ class Orchestrator:
                 search_depth=self.search_depth,
             )
 
+            self._validate_research_result(
+                result,
+                discovery_run=discovery_run,
+            )
+
             agent_results.append(
                 AgentExecutionResult(
                     workflow_id=workflow_id,
@@ -933,6 +939,118 @@ class Orchestrator:
                 error_message=str(exc),
             )
             return None
+
+    @staticmethod
+    def _validate_research_result(result, *, discovery_run):
+        """Validate Research Agent output and item provenance."""
+
+        if result is None:
+            raise ValueError("Research Agent boş sonuç döndürdü.")
+
+        required_fields = (
+            "discovery_run_id",
+            "status",
+            "created_items",
+            "matched_items",
+            "reviews",
+            "errors",
+            "candidates_found",
+            "candidates_created",
+            "duplicates_found",
+            "failed_candidates",
+        )
+        missing_fields = [
+            field for field in required_fields
+            if not hasattr(result, field)
+        ]
+        if missing_fields:
+            raise ValueError(
+                "Research Agent sonucu eksik alanlar içeriyor: "
+                + ", ".join(missing_fields)
+            )
+
+        if result.discovery_run_id != discovery_run.pk:
+            raise ValueError(
+                "Research Agent sonucu farklı bir DiscoveryRun için "
+                "oluşturulmuş."
+            )
+
+        if result.status not in {"completed", "completed_with_warnings"}:
+            raise ValueError(
+                "Research Agent geçersiz tamamlanma durumu döndürdü."
+            )
+
+        for field in ("created_items", "matched_items", "reviews", "errors"):
+            if not isinstance(getattr(result, field), list):
+                raise ValueError(
+                    f"Research Agent {field} alanı liste olmalıdır."
+                )
+
+        for field in (
+            "candidates_found",
+            "candidates_created",
+            "duplicates_found",
+            "failed_candidates",
+        ):
+            value = getattr(result, field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(
+                    f"Research Agent {field} alanı negatif olmayan "
+                    "bir tam sayı olmalıdır."
+                )
+
+        for field in ("created_items", "matched_items"):
+            for item in getattr(result, field):
+                if not isinstance(item, CatalogItem) or item.pk is None:
+                    raise ValueError(
+                        f"Research Agent {field} içinde geçersiz "
+                        "CatalogItem bulundu."
+                    )
+
+                if item.item_type != CatalogItem.ItemType.DESTINATION:
+                    raise ValueError(
+                        "Research Agent destinasyon dışı CatalogItem döndürdü."
+                    )
+
+                persisted = CatalogItem.objects.filter(
+                    pk=item.pk,
+                    item_type=CatalogItem.ItemType.DESTINATION,
+                ).exists()
+                if not persisted:
+                    raise ValueError(
+                        "Research Agent kaydedilmemiş veya bulunamayan "
+                        "CatalogItem döndürdü."
+                    )
+
+                has_run_evidence = DiscoveryEvidence.objects.filter(
+                    discovery_run=discovery_run,
+                    catalog_item_id=item.pk,
+                ).exists()
+                if not has_run_evidence:
+                    raise ValueError(
+                        "Research Agent CatalogItem kaydı için bu "
+                        "DiscoveryRun'a ait kanıt bulunamadı."
+                    )
+
+        for review in result.reviews:
+            if (
+                not isinstance(review, DiscoveryCandidateReview)
+                or review.pk is None
+                or review.discovery_run_id != discovery_run.pk
+            ):
+                raise ValueError(
+                    "Research Agent başka bir DiscoveryRun'a ait veya "
+                    "geçersiz Candidate Review döndürdü."
+                )
+
+            if not DiscoveryCandidateReview.objects.filter(
+                pk=review.pk,
+                discovery_run=discovery_run,
+            ).exists():
+                raise ValueError(
+                    "Research Agent Candidate Review kaydı veritabanında "
+                    "bulunamadı."
+                )
 
     @staticmethod
     def _collect_catalog_items(research_result):
