@@ -982,6 +982,60 @@ class Orchestrator:
 
             result = self.content_agent.generate_content(**content_kwargs)
 
+            if result is None:
+                raise ValueError("Content Agent boş sonuç döndürdü.")
+
+            required_result_fields = (
+                "catalog_item_id",
+                "draft_id",
+                "used_source_ids",
+                "skipped_source_count",
+                "message",
+            )
+            missing_result_fields = [
+                field for field in required_result_fields
+                if not hasattr(result, field)
+            ]
+            if missing_result_fields:
+                raise ValueError(
+                    "Content Agent sonucu eksik alanlar içeriyor: "
+                    + ", ".join(missing_result_fields)
+                )
+
+            if result.catalog_item_id != catalog_item.pk:
+                raise ValueError(
+                    "Content Agent sonucu farklı bir CatalogItem "
+                    "için oluşturulmuş."
+                )
+
+            if (
+                isinstance(result.draft_id, bool)
+                or not isinstance(result.draft_id, int)
+                or result.draft_id < 1
+            ):
+                raise ValueError(
+                    "Content Agent geçerli bir draft_id döndürmedi."
+                )
+
+            if (
+                isinstance(result.skipped_source_count, bool)
+                or not isinstance(result.skipped_source_count, int)
+                or result.skipped_source_count < 0
+            ):
+                raise ValueError(
+                    "Content Agent geçersiz skipped_source_count döndürdü."
+                )
+
+            if not isinstance(result.used_source_ids, (list, tuple)):
+                raise ValueError(
+                    "Content Agent used_source_ids alanı liste olmalıdır."
+                )
+
+            if not isinstance(result.message, str):
+                raise ValueError(
+                    "Content Agent message alanı metin olmalıdır."
+                )
+
             agent_results.append(
                 AgentExecutionResult(
                     workflow_id=workflow_id,
