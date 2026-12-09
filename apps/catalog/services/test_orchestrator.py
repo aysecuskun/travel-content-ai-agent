@@ -376,3 +376,78 @@ class OrchestratorTests(TestCase):
         self.assertNotIn("image_agent", agent_names)
         self.assertNotIn("copyright_agent", agent_names)
         self.assertFalse(result.publication_allowed)
+
+
+    def _run_research_with_mock_result(self, research_result):
+        with patch(
+            "apps.catalog.services.orchestrator.run_research_agent",
+            return_value=research_result,
+        ):
+            agent_results = []
+            result = self.orchestrator._run_research(
+                discovery_run=self.discovery_run,
+                workflow_id="research-validation-workflow",
+                iteration=0,
+                agent_results=agent_results,
+            )
+        return result, agent_results
+
+    def test_research_agent_empty_result_is_recorded_as_failure(self):
+        result, agent_results = self._run_research_with_mock_result(None)
+
+        self.assertIsNone(result)
+        self.assertEqual(len(agent_results), 1)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "RESEARCH_AGENT_FAILED",
+        )
+        self.assertIn("boş sonuç", agent_results[0].error_message)
+
+    def test_research_agent_result_for_another_run_is_rejected(self):
+        result, agent_results = self._run_research_with_mock_result(
+            SimpleNamespace(
+                discovery_run_id=self.discovery_run.pk + 100,
+                status="completed",
+                created_items=[],
+                matched_items=[],
+                reviews=[],
+                errors=[],
+                candidates_found=0,
+                candidates_created=0,
+                duplicates_found=0,
+                failed_candidates=0,
+            )
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "RESEARCH_AGENT_FAILED",
+        )
+        self.assertIn("farklı bir DiscoveryRun", agent_results[0].error_message)
+
+    def test_research_agent_item_without_run_evidence_is_rejected(self):
+        result, agent_results = self._run_research_with_mock_result(
+            SimpleNamespace(
+                discovery_run_id=self.discovery_run.pk,
+                status="completed",
+                created_items=[self.catalog_item],
+                matched_items=[],
+                reviews=[],
+                errors=[],
+                candidates_found=1,
+                candidates_created=1,
+                duplicates_found=0,
+                failed_candidates=0,
+            )
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "RESEARCH_AGENT_FAILED",
+        )
+        self.assertIn("kanıt bulunamadı", agent_results[0].error_message)
