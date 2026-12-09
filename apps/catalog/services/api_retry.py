@@ -30,6 +30,7 @@ def is_transient_api_error(exc):
     transient_names = {
         "timeout",
         "timeoutex",
+        "timeouterror",
         "connecterror",
         "connectionerror",
         "apiconnectionerror",
