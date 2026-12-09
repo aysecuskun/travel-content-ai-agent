@@ -713,3 +713,36 @@ class OrchestratorIntegrationTests(TestCase):
         )
         self.assertIsNotNone(result.human_review)
         self.assertFalse(result.publication_allowed)
+
+
+    def test_malformed_image_agent_result_is_recorded_as_failure(self):
+        self.orchestrator.image_agent.process_search_run = Mock(
+            return_value=None
+        )
+        copyright_mock = Mock()
+        self.orchestrator.copyright_agent.process_image_agent_result = (
+            copyright_mock
+        )
+
+        agent_results = []
+
+        self.orchestrator._run_images_and_copyright(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="malformed-image-workflow",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        copyright_mock.assert_not_called()
+        image_failure = next(
+            item
+            for item in agent_results
+            if item.agent_name == "image_agent"
+        )
+        self.assertEqual(image_failure.status, "FAILED")
+        self.assertEqual(
+            image_failure.error_code,
+            "IMAGE_AGENT_FAILED",
+        )
+        self.assertIn("boş sonuç", image_failure.error_message)
