@@ -23,3 +23,6 @@
 - `publication_allowed` remains false.
 
 These controls are technical governance measures, not a legal guarantee of ownership, license validity, or permission for every use.
+
+- Review history is protected against modification and deletion through the application services and Django admin.
+- These are application-level safeguards, not database-level tamper-proof guarantees. Direct database access and bulk ORM operations may bypass model-level protections.
