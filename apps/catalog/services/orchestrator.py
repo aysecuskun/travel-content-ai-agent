@@ -1048,6 +1048,40 @@ class Orchestrator:
                 download_images=False,
             )
 
+            if image_result is None:
+                raise ValueError("Image Agent boş sonuç döndürdü.")
+
+            required_result_fields = (
+                "search_run_id", "status", "results_count",
+                "created", "updated", "candidate_results",
+            )
+            missing_result_fields = [
+                field for field in required_result_fields
+                if not hasattr(image_result, field)
+            ]
+            if missing_result_fields:
+                raise ValueError(
+                    "Image Agent sonucu eksik alanlar içeriyor: "
+                    + ", ".join(missing_result_fields)
+                )
+
+            candidate_results = tuple(
+                image_result.candidate_results or ()
+            )
+            for candidate_result in candidate_results:
+                required_candidate_fields = (
+                    "candidate_id", "evidence_package", "error",
+                )
+                missing_candidate_fields = [
+                    field for field in required_candidate_fields
+                    if not hasattr(candidate_result, field)
+                ]
+                if missing_candidate_fields:
+                    raise ValueError(
+                        "Image Agent aday sonucu eksik alanlar içeriyor: "
+                        + ", ".join(missing_candidate_fields)
+                    )
+
         except Exception as exc:
             self._record_failure(
                 agent_results=agent_results,
