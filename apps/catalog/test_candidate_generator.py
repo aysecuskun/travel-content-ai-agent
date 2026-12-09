@@ -383,7 +383,7 @@ class OpenAIJSONClientTests(TestCase):
 
         openai_mock.assert_called_once_with(
             api_key="test-api-key",
-            max_retries=0,
+            max_retries=2,
             timeout=45,
         )
 
