@@ -54,6 +54,23 @@ class OrchestratorWorkflowRecoveryTests(TestCase):
         self.assertIn("otomatik yeniden", workflow.human_review["reason"])
         self.assertIn("IMAGE", workflow.human_review["reason"])
         self.assertTrue(workflow.last_error)
+        self.assertEqual(len(workflow.transitions), 1)
+        self.assertEqual(
+            workflow.transitions[0]["from_stage"],
+            "IMAGE",
+        )
+        self.assertEqual(
+            workflow.transitions[0]["to_stage"],
+            "HUMAN_REVIEW",
+        )
+        self.assertEqual(
+            workflow.transitions[0]["reason"],
+            "ERROR",
+        )
+        self.assertEqual(
+            workflow.transitions[0]["iteration"],
+            workflow.iteration,
+        )
 
     def test_recovery_does_not_change_non_running_workflows(self):
         waiting = self.make_workflow(

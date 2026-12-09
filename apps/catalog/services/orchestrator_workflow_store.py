@@ -3,6 +3,7 @@
 from django.utils import timezone
 from django.db import transaction
 
+from apps.catalog.contracts.orchestrator import WorkflowTransition
 from apps.catalog.models import OrchestratorWorkflow
 
 
@@ -107,6 +108,18 @@ def recover_stale_workflows(*, stale_before, batch_size=100):
                 "subject_id": str(record.discovery_run_id),
                 "reason": reason,
             }
+            transitions = list(record.transitions or [])
+            transitions.append(
+                WorkflowTransition(
+                    workflow_id=str(record.workflow_id),
+                    from_stage=record.current_stage,
+                    to_stage="HUMAN_REVIEW",
+                    reason="ERROR",
+                    iteration=record.iteration,
+                    details=reason,
+                ).model_dump(mode="json")
+            )
+            record.transitions = transitions
             record.last_error = reason
             record.finished_at = None
             record.save(
@@ -114,6 +127,7 @@ def recover_stale_workflows(*, stale_before, batch_size=100):
                     "status",
                     "current_stage",
                     "human_review",
+                    "transitions",
                     "last_error",
                     "finished_at",
                     "updated_at",
