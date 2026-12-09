@@ -43,6 +43,7 @@ from apps.catalog.services.images.image_agent import (
 )
 from apps.catalog.services.quality_agent import (
     QualityAgent,
+    QualityAgentResult,
 )
 from apps.catalog.services.research.research_agent import (
     run_research_agent,
@@ -1438,7 +1439,43 @@ class Orchestrator:
                 iteration=iteration,
             )
 
+            if not isinstance(result, QualityAgentResult):
+                raise ValueError(
+                    "Quality Agent geçerli bir QualityAgentResult döndürmedi."
+                )
+
             assessment = result.assessment
+
+            if result.workflow_id != workflow_id:
+                raise ValueError(
+                    "Quality Agent sonucu farklı bir workflow_id içeriyor."
+                )
+
+            if result.subject_type != "DESTINATION_CONTENT":
+                raise ValueError(
+                    "Quality Agent sonucu beklenmeyen subject_type içeriyor."
+                )
+
+            if result.subject_id != str(draft.pk):
+                raise ValueError(
+                    "Quality Agent sonucu farklı bir ContentDraft içeriyor."
+                )
+
+            if result.iteration != iteration:
+                raise ValueError(
+                    "Quality Agent sonucu farklı bir iteration içeriyor."
+                )
+
+            if result.decision != assessment.decision:
+                raise ValueError(
+                    "Quality Agent karar alanı ile assessment kararı uyuşmuyor."
+                )
+
+            if result.risk_level != assessment.risk_level:
+                raise ValueError(
+                    "Quality Agent risk seviyesi ile assessment uyuşmuyor."
+                )
+
             decision_result = decide_quality_outcome(
                 assessment,
                 workflow_state,
