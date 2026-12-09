@@ -1,11 +1,12 @@
 """Integration tests for executable Quality decisions in Orchestrator."""
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.test import TestCase
 
-from apps.catalog.contracts.orchestrator import AgentExecutionResult
+from apps.catalog.contracts.orchestrator import AgentExecutionResult, WorkflowState
+from apps.catalog.contracts.quality.quality_assessment import QualityAssessment
 from apps.catalog.models import (
     CatalogItem,
     ContentDraft,
@@ -13,6 +14,7 @@ from apps.catalog.models import (
     OrchestratorWorkflow,
 )
 from apps.catalog.services.orchestrator import Orchestrator
+from apps.catalog.services.quality_agent import QualityAgentResult
 
 
 class OrchestratorQualityRoutingTests(TestCase):
@@ -236,3 +238,63 @@ class OrchestratorQualityRoutingTests(TestCase):
         self.assertEqual(mock_content.call_count, 1)
         self.assertEqual(mock_quality.call_count, 1)
         self.assertFalse(result.publication_allowed)
+
+
+    def test_quality_agent_wrapper_decision_mismatch_is_rejected(self):
+        draft = ContentDraft.objects.create(
+            discovery_run=self.run_record,
+            catalog_item=self.item,
+            version=1,
+            story="Galata Kulesi hakkında test içeriği.",
+            status=ContentDraft.Status.PENDING_REVIEW,
+        )
+        workflow_id = "quality-result-validation"
+        assessment = QualityAssessment(
+            assessment_id="assessment-mismatch",
+            workflow_id=workflow_id,
+            subject_type="DESTINATION_CONTENT",
+            subject_id=str(draft.pk),
+            iteration=0,
+            decision="PASS",
+            risk_level="LOW",
+            review_required=True,
+            publication_allowed=False,
+        )
+        malformed_result = QualityAgentResult(
+            workflow_id=workflow_id,
+            subject_type="DESTINATION_CONTENT",
+            subject_id=str(draft.pk),
+            iteration=0,
+            decision="FAIL",
+            risk_level="LOW",
+            assessment=assessment,
+        )
+        orchestrator = Orchestrator()
+        orchestrator.quality_agent.assess_destination_content = Mock(
+            return_value=malformed_result
+        )
+        agent_results = []
+
+        result = orchestrator._run_quality(
+            discovery_run=self.run_record,
+            draft=draft,
+            workflow_id=workflow_id,
+            iteration=0,
+            agent_results=agent_results,
+            workflow_state=WorkflowState(
+                workflow_id=workflow_id,
+                status="RUNNING",
+                current_stage="QUALITY",
+                iteration=0,
+                max_iterations=2,
+            ),
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(len(agent_results), 1)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "QUALITY_AGENT_FAILED",
+        )
+        self.assertIn("karar alanı", agent_results[0].error_message)
