@@ -54,6 +54,7 @@ class OrchestratorQualityIntegrationTests(TestCase):
             workflow_id="quality-workflow",
             subject_type="DESTINATION_CONTENT",
             subject_id=str(draft.pk),
+            iteration=0,
             decision="PASS",
             risk_level="LOW",
             assessment=assessment,
