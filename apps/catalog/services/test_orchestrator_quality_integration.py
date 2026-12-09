@@ -9,6 +9,7 @@ from apps.catalog.contracts.orchestrator import WorkflowState
 from apps.catalog.contracts.quality.quality_assessment import QualityAssessment
 from apps.catalog.models import CatalogItem, ContentDraft, DiscoveryRun
 from apps.catalog.services.orchestrator import Orchestrator
+from apps.catalog.services.quality_agent import QualityAgentResult
 
 
 class OrchestratorQualityIntegrationTests(TestCase):
@@ -49,7 +50,7 @@ class OrchestratorQualityIntegrationTests(TestCase):
             review_required=True,
             publication_allowed=False,
         )
-        quality_result = SimpleNamespace(
+        quality_result = QualityAgentResult(
             workflow_id="quality-workflow",
             subject_type="DESTINATION_CONTENT",
             subject_id=str(draft.pk),

@@ -84,10 +84,9 @@ class OrchestratorTests(TestCase):
         with self.assertRaises(OrchestratorError):
             self.orchestrator.run(request)
 
-    @patch.object(
-        Orchestrator,
-        "_run_research",
-        return_value=None,
+    @patch(
+        "apps.catalog.services.orchestrator.run_research_agent",
+        side_effect=RuntimeError("Research API unavailable"),
     )
     def test_research_failure_stops_workflow(self, mock_research):
         result = self.orchestrator.run(

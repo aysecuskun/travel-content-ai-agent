@@ -915,4 +915,4 @@ class OrchestratorIntegrationTests(TestCase):
             agent_results[0].error_code,
             "CONTENT_AGENT_FAILED",
         )
-        self.assertIn("farklı bir CatalogItem", agent_results[0].error_message)
+        self.assertIn("farklı veya geçersiz bir CatalogItem", agent_results[0].error_message)
