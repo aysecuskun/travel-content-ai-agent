@@ -61,7 +61,7 @@ class OpenAIJSONClient:
 
         self.client = OpenAI(
             api_key=api_key,
-            max_retries=0,
+            max_retries=2,
             timeout=self.REQUEST_TIMEOUT_SECONDS,
         )
 
@@ -69,7 +69,7 @@ class OpenAIJSONClient:
         """
         OpenAI'den JSON formatında yanıt alır.
 
-        Otomatik tekrar denemesi kapalıdır.
+        OpenAI SDK yalnızca geçici bağlantı, timeout, 429 ve 5xx hatalarında\n        en fazla iki kez yeniden dener. Agent/workflow bütünü tekrarlanmaz.
         API yanıtı veritabanına veya dosyaya kaydedilmez.
         """
 
