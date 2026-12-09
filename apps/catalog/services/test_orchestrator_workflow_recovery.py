@@ -71,6 +71,7 @@ class OrchestratorWorkflowRecoveryTests(TestCase):
             workflow.transitions[0]["iteration"],
             workflow.iteration,
         )
+        self.assertIn("IMAGE", workflow.transitions[0]["details"])
 
     def test_recovery_does_not_change_non_running_workflows(self):
         waiting = self.make_workflow(

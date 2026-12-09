@@ -39,6 +39,9 @@ class ApiRetryTests(SimpleTestCase):
     def test_timeout_is_retryable(self):
         self.assertTrue(is_transient_api_error(TimeoutError()))
 
+    def test_connection_error_is_retryable(self):
+        self.assertTrue(is_transient_api_error(ConnectionError()))
+
     def test_operation_succeeds_after_transient_failures(self):
         operation = Mock(
             side_effect=[

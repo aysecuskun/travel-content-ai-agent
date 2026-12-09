@@ -1121,10 +1121,14 @@ class Orchestrator:
                     + ", ".join(missing_result_fields)
                 )
 
-            if result.catalog_item_id != catalog_item.pk:
+            if (
+                isinstance(result.catalog_item_id, bool)
+                or not isinstance(result.catalog_item_id, int)
+                or result.catalog_item_id != catalog_item.pk
+            ):
                 raise ValueError(
-                    "Content Agent sonucu farklı bir CatalogItem "
-                    "için oluşturulmuş."
+                    "Content Agent sonucu farklı veya geçersiz bir "
+                    "CatalogItem kimliği içeriyor."
                 )
 
             if (
@@ -1148,6 +1152,21 @@ class Orchestrator:
             if not isinstance(result.used_source_ids, (list, tuple)):
                 raise ValueError(
                     "Content Agent used_source_ids alanı liste olmalıdır."
+                )
+
+            if any(
+                isinstance(source_id, bool)
+                or not isinstance(source_id, int)
+                or source_id < 1
+                for source_id in result.used_source_ids
+            ):
+                raise ValueError(
+                    "Content Agent used_source_ids pozitif tam sayılardan oluşmalıdır."
+                )
+
+            if len(result.used_source_ids) != len(set(result.used_source_ids)):
+                raise ValueError(
+                    "Content Agent used_source_ids tekrarlanan kimlik içeremez."
                 )
 
             if not isinstance(result.message, str):
@@ -1238,9 +1257,38 @@ class Orchestrator:
                     + ", ".join(missing_result_fields)
                 )
 
-            candidate_results = tuple(
-                image_result.candidate_results or ()
-            )
+            if (
+                isinstance(image_result.search_run_id, bool)
+                or not isinstance(image_result.search_run_id, int)
+                or image_result.search_run_id != search_run.pk
+            ):
+                raise ValueError(
+                    "Image Agent sonucu farklı veya geçersiz bir ImageSearchRun kimliği içeriyor."
+                )
+
+            if image_result.status not in ImageSearchRun.Status.values:
+                raise ValueError(
+                    "Image Agent geçersiz bir arama durumu döndürdü."
+                )
+
+            for field in ("results_count", "created", "updated"):
+                value = getattr(image_result, field)
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or value < 0
+                ):
+                    raise ValueError(
+                        f"Image Agent {field} alanı negatif olmayan bir tam sayı olmalıdır."
+                    )
+
+            if not isinstance(image_result.candidate_results, (list, tuple)):
+                raise ValueError(
+                    "Image Agent candidate_results alanı liste veya tuple olmalıdır."
+                )
+
+            candidate_results = tuple(image_result.candidate_results)
+            seen_candidate_ids = set()
             for candidate_result in candidate_results:
                 required_candidate_fields = (
                     "candidate_id", "evidence_package", "error",
@@ -1253,6 +1301,36 @@ class Orchestrator:
                     raise ValueError(
                         "Image Agent aday sonucu eksik alanlar içeriyor: "
                         + ", ".join(missing_candidate_fields)
+                    )
+
+                candidate_id = candidate_result.candidate_id
+                if (
+                    isinstance(candidate_id, bool)
+                    or not isinstance(candidate_id, int)
+                    or candidate_id < 1
+                ):
+                    raise ValueError(
+                        "Image Agent geçersiz candidate_id döndürdü."
+                    )
+                if candidate_id in seen_candidate_ids:
+                    raise ValueError(
+                        "Image Agent tekrarlanan candidate_id döndürdü."
+                    )
+                seen_candidate_ids.add(candidate_id)
+
+                verification_id = candidate_result.verification_id
+                if verification_id is not None and (
+                    isinstance(verification_id, bool)
+                    or not isinstance(verification_id, int)
+                    or verification_id < 1
+                ):
+                    raise ValueError(
+                        "Image Agent geçersiz verification_id döndürdü."
+                    )
+
+                if not isinstance(candidate_result.error, str):
+                    raise ValueError(
+                        "Image Agent aday hata açıklaması metin olmalıdır."
                     )
 
         except Exception as exc:

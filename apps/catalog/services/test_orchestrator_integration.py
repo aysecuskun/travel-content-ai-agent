@@ -142,6 +142,11 @@ class OrchestratorIntegrationTests(TestCase):
             error=error,
         )
 
+    def bind_image_result_to_search_run(self, image_result, search_run):
+        payload = vars(image_result).copy()
+        payload["search_run_id"] = search_run.pk
+        return SimpleNamespace(**payload)
+
     def build_image_result(
         self,
         candidate_results,
@@ -284,7 +289,12 @@ class OrchestratorIntegrationTests(TestCase):
         )
 
         image_agent_mock = Mock(
-            return_value=image_result
+            side_effect=lambda search_run, **kwargs: (
+                self.bind_image_result_to_search_run(
+                    image_result,
+                    search_run,
+                )
+            )
         )
 
         self.orchestrator.image_agent.process_search_run = (
@@ -429,10 +439,16 @@ class OrchestratorIntegrationTests(TestCase):
             evidence_package=object(),
         )
 
+        partial_result = self.build_image_result(
+            [candidate_result],
+            status="partial",
+        )
         self.orchestrator.image_agent.process_search_run = Mock(
-            return_value=self.build_image_result(
-                [candidate_result],
-                status="PARTIAL",
+            side_effect=lambda search_run, **kwargs: (
+                self.bind_image_result_to_search_run(
+                    partial_result,
+                    search_run,
+                )
             )
         )
 
@@ -491,10 +507,16 @@ class OrchestratorIntegrationTests(TestCase):
             error="",
         )
 
+        completed_result = self.build_image_result(
+            [candidate_result],
+            status="completed",
+        )
         self.orchestrator.image_agent.process_search_run = Mock(
-            return_value=self.build_image_result(
-                [candidate_result],
-                status="completed",
+            side_effect=lambda search_run, **kwargs: (
+                self.bind_image_result_to_search_run(
+                    completed_result,
+                    search_run,
+                )
             )
         )
 
@@ -582,9 +604,15 @@ class OrchestratorIntegrationTests(TestCase):
             evidence_package=object(),
         )
 
+        completed_result = self.build_image_result(
+            [candidate_result],
+        )
         self.orchestrator.image_agent.process_search_run = Mock(
-            return_value=self.build_image_result(
-                [candidate_result],
+            side_effect=lambda search_run, **kwargs: (
+                self.bind_image_result_to_search_run(
+                    completed_result,
+                    search_run,
+                )
             )
         )
 
@@ -748,6 +776,40 @@ class OrchestratorIntegrationTests(TestCase):
         self.assertIn("boş sonuç", image_failure.error_message)
 
 
+    def test_image_agent_result_for_another_search_run_is_rejected(self):
+        self.orchestrator.image_agent.process_search_run = Mock(
+            side_effect=lambda search_run, **kwargs: SimpleNamespace(
+                search_run_id=search_run.pk + 1,
+                status="completed",
+                results_count=0,
+                created=0,
+                updated=0,
+                candidate_results=(),
+            )
+        )
+        copyright_mock = Mock()
+        self.orchestrator.copyright_agent.process_image_agent_result = (
+            copyright_mock
+        )
+
+        agent_results = []
+        self.orchestrator._run_images_and_copyright(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="wrong-image-search-run",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        copyright_mock.assert_not_called()
+        failure = next(
+            item for item in agent_results
+            if item.agent_name == "image_agent"
+        )
+        self.assertEqual(failure.status, "FAILED")
+        self.assertEqual(failure.error_code, "IMAGE_AGENT_FAILED")
+        self.assertIn("ImageSearchRun", failure.error_message)
+
     def test_content_agent_empty_result_is_recorded_as_failure(self):
         self.orchestrator.content_agent.generate_content = Mock(
             return_value=None
@@ -770,6 +832,34 @@ class OrchestratorIntegrationTests(TestCase):
             "CONTENT_AGENT_FAILED",
         )
         self.assertIn("boş sonuç", agent_results[0].error_message)
+
+    def test_content_agent_result_with_invalid_source_ids_is_rejected(self):
+        self.orchestrator.content_agent.generate_content = Mock(
+            return_value=SimpleNamespace(
+                catalog_item_id=self.item_one.pk,
+                draft_id=1,
+                used_source_ids=[True, 2],
+                skipped_source_count=0,
+                message="Invalid source IDs",
+            )
+        )
+        agent_results = []
+
+        result = self.orchestrator._run_content(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="invalid-content-source-ids",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(agent_results[0].status, "FAILED")
+        self.assertEqual(
+            agent_results[0].error_code,
+            "CONTENT_AGENT_FAILED",
+        )
+        self.assertIn("used_source_ids", agent_results[0].error_message)
 
     def test_content_agent_result_with_invalid_draft_id_is_rejected(self):
         self.orchestrator.content_agent.generate_content = Mock(

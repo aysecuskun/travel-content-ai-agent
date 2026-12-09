@@ -52,7 +52,9 @@ Each invocation creates an `OrchestratorWorkflow` database record containing:
 
 The workflow is checkpointed after Research, at stage boundaries, after each Content execution, after each Image/Copyright item, and after each Quality execution. A process interruption therefore retains the last completed agent results and the last known stage. Candidate-review pauses are persisted as `WAITING_FOR_REVIEW`.
 
-Stale `RUNNING` workflows can be handled through `recover_stale_workflows(stale_before=..., batch_size=...)`. Recovery must only be invoked after confirming that the worker process is no longer active; a long-running but healthy agent call can otherwise look stale. It moves stale records to `WAITING_FOR_REVIEW`, preserves the last checkpoint, and records the stage and reason for human inspection. It deliberately does not replay any agent: an interruption can occur after an external side effect but before its result is saved, so blind replay could create duplicate research runs, image searches, or drafts. This is quarantine, not automatic crash-resume.
+Transient Tavily Search and Extract calls use a shared bounded retry policy: at most three attempts (initial call plus two retries), exponential delays of 0.5 and 1.0 seconds, and retries only for recognized transient connection, timeout, rate-limit, and server errors. Permanent client/validation errors are not retried. OpenAI SDK retries are configured separately with `max_retries=2` and a 45-second request timeout. Retries occur at the individual API-call boundary; the complete agent or workflow is never replayed automatically.
+
+Stale `RUNNING` workflows can be handled through `recover_stale_workflows(stale_before=..., batch_size=...)`. Recovery must only be invoked after confirming that the worker process is no longer active; a long-running but healthy agent call can otherwise look stale. It moves stale records to `WAITING_FOR_REVIEW`, preserves the last checkpoint, and records the actual previous stage and reason for human inspection. It deliberately does not replay any agent: an interruption can occur after an external side effect but before its result is saved, so blind replay could create duplicate research runs, image searches, or drafts. This is quarantine, not automatic crash-resume.
 
 ## 4. Candidate Review continuation
 
@@ -92,6 +94,8 @@ The Orchestrator test suite covers:
 - stage sequencing and safe stopping after Research failure;
 - empty research and failed content handling;
 - multiple CatalogItems and specialist failures;
+- Image Agent run identity, status, counter and candidate metadata validation before Copyright Agent receives any result;
+- Content Agent source-ID type, positivity and uniqueness validation;
 - image evidence-package transfer to Copyright Agent;
 - pending Candidate Review blocking downstream agents;
 - durable workflow snapshot creation;
@@ -107,7 +111,7 @@ The Orchestrator test suite covers:
 Run the focused tests:
 
 ```bash
-python manage.py test apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery apps.catalog.services.test_orchestrator_end_to_end
+python manage.py test apps.catalog.services.test_api_retry apps.catalog.services.test_orchestrator apps.catalog.services.test_orchestrator_integration apps.catalog.services.test_orchestrator_candidate_review apps.catalog.services.test_orchestrator_resume apps.catalog.services.test_orchestrator_quality_integration apps.catalog.services.test_orchestrator_quality_routing apps.catalog.services.test_orchestrator_workflow_recovery apps.catalog.services.test_orchestrator_end_to_end
 ```
 
 Then run the full catalog suite:
@@ -165,7 +169,9 @@ Her Orchestrator çalışması veritabanında bir `OrchestratorWorkflow` kaydı 
 
 Research tamamlandığında, aşama sınırlarında, her Content çalışmasından sonra, her Image/Copyright öğesinden sonra ve her Quality değerlendirmesinden sonra workflow checkpoint'i veritabanına yazılır. Böylece süreç kesilirse son tamamlanan ajan sonuçları ve bilinen son aşama korunur. Candidate Review nedeniyle duraklayan workflow `WAITING_FOR_REVIEW` olarak saklanır.
 
-Worker sürecinin artık çalışmadığı doğrulandıktan sonra `recover_stale_workflows(stale_before=..., batch_size=...)` ile eski `RUNNING` kayıtları güvenli biçimde `WAITING_FOR_REVIEW` durumuna alınabilir. Uzun süren ancak sağlıklı bir ajan çağrısı da eski görünebileceğinden bu kontrol aktif worker'lar üzerinde çalıştırılmamalıdır. Son checkpoint korunur ve hangi aşamada kesildiği insan incelemesi için kaydedilir. Bu işlem ajanları otomatik yeniden çalıştırmaz. Çünkü harici bir yan etki gerçekleşip sonucu kaydedilmeden kesinti yaşanmış olabilir; körlemesine tekrar Research, görsel araması veya içerik taslağı kopyaları oluşturabilir. Bu mekanizma otomatik crash-resume değil, güvenli karantinaya almadır.
+Tavily Search ve Extract çağrıları ortak ve sınırlı bir yeniden deneme politikası kullanır: ilk çağrı dahil en fazla üç deneme, 0,5 ve 1,0 saniyelik artan beklemeler; yalnızca tanınan geçici bağlantı, zaman aşımı, hız sınırı ve sunucu hataları yeniden denenir. Kalıcı istemci/doğrulama hataları tekrarlanmaz. OpenAI SDK için ayrıca `max_retries=2` ve 45 saniyelik istek zaman aşımı yapılandırılmıştır. Yeniden deneme tek API çağrısı sınırındadır; ajan veya workflow bütünü otomatik tekrarlanmaz.
+
+Worker sürecinin artık çalışmadığı doğrulandıktan sonra `recover_stale_workflows(stale_before=..., batch_size=...)` ile eski `RUNNING` kayıtları güvenli biçimde `WAITING_FOR_REVIEW` durumuna alınabilir. Uzun süren ancak sağlıklı bir ajan çağrısı da eski görünebileceğinden bu kontrol aktif worker'lar üzerinde çalıştırılmamalıdır. Son checkpoint korunur ve önceki gerçek aşama ile kesinti nedeni insan incelemesi için kaydedilir. Bu işlem ajanları otomatik yeniden çalıştırmaz. Çünkü harici bir yan etki gerçekleşip sonucu kaydedilmeden kesinti yaşanmış olabilir; körlemesine tekrar Research, görsel araması veya içerik taslağı kopyaları oluşturabilir. Bu mekanizma otomatik crash-resume değil, güvenli karantinaya almadır.
 
 ## 4. Candidate Review sonrasında devam
 
@@ -210,6 +216,8 @@ Orchestrator testleri şu alanları kapsar:
 - aşama sıralaması ve Research hatasında güvenli duruş;
 - boş araştırma ve başarısız içerik üretimi;
 - birden fazla CatalogItem ve uzman ajan hataları;
+- Image Agent çalışma kimliği, durum, sayaç ve aday metadata doğrulaması;
+- Content Agent kaynak kimliklerinin tür, pozitiflik ve benzersizlik doğrulaması;
 - Image kanıt paketinin Copyright Agent'a aktarılması;
 - PENDING Candidate Review durumunda sonraki ajanların durdurulması;
 - her ajan aşamasından sonra kalıcı checkpoint kaydı;
@@ -218,7 +226,8 @@ Orchestrator testleri şu alanları kapsar:
 - tüm incelemeler sonuçlandıktan sonra devam;
 - başka bir DiscoveryRun'a ait devam isteğinin reddedilmesi;
 - devam sırasında Research Agent'ın yeniden çalıştırılmaması;
-- ContentDraft durumunun inceleme bekliyor olarak kalması;\n- kaynak toplama sınırından aday/kanıt kayıtlarına, içerik üretimine ve deterministik kalite değerlendirmesine kadar gerçek ajanlarla çalışan uçtan uca senaryo.
+- ContentDraft durumunun inceleme bekliyor olarak kalması;
+- kaynak toplama sınırından aday/kanıt kayıtlarına, içerik üretimine ve deterministik kalite değerlendirmesine kadar gerçek ajanlarla çalışan uçtan uca senaryo.
 
 Odaklı testler:
 

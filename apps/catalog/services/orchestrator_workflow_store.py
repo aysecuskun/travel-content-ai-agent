@@ -93,6 +93,7 @@ def recover_stale_workflows(*, stale_before, batch_size=100):
         )
 
         for record in records:
+            previous_stage = record.current_stage
             reason = (
                 "Workflow beklenenden uzun süredir RUNNING durumunda. "
                 f"Son kayıtlı aşama: {record.current_stage}. "
@@ -112,7 +113,7 @@ def recover_stale_workflows(*, stale_before, batch_size=100):
             transitions.append(
                 WorkflowTransition(
                     workflow_id=str(record.workflow_id),
-                    from_stage=record.current_stage,
+                    from_stage=previous_stage,
                     to_stage="HUMAN_REVIEW",
                     reason="ERROR",
                     iteration=record.iteration,

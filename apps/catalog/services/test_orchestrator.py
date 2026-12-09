@@ -12,6 +12,7 @@ from apps.catalog.models import (
     ContentDraft,
     DiscoveryRun,
     ImageSearchRun,
+    OrchestratorWorkflow,
 )
 from apps.catalog.services.orchestrator import (
     Orchestrator,
@@ -102,6 +103,17 @@ class OrchestratorTests(TestCase):
         self.assertFalse(result.publication_allowed)
 
         mock_research.assert_called_once()
+
+        workflow = OrchestratorWorkflow.objects.get(
+            workflow_id=result.state.workflow_id
+        )
+        self.assertEqual(workflow.status, OrchestratorWorkflow.Status.FAILED)
+        self.assertEqual(len(workflow.agent_results), 1)
+        self.assertEqual(
+            workflow.agent_results[0]["error_code"],
+            "RESEARCH_AGENT_FAILED",
+        )
+        self.assertTrue(workflow.last_error)
 
     @patch.object(
         Orchestrator,
