@@ -171,11 +171,23 @@ class OrchestratorEndToEndTests(TestCase):
         with (
             patch(
                 "apps.catalog.services.research.research_pipeline.collect_sources",
-                return_value=SimpleNamespace(
-                    sources=self.sources,
-                    created_count=len(self.sources),
-                    skipped_count=0,
-                ),
+                side_effect=[
+                    SimpleNamespace(
+                        sources=self.sources,
+                        created_count=len(self.sources),
+                        skipped_count=0,
+                    ),
+                    SimpleNamespace(
+                        sources=self.sources,
+                        created_count=0,
+                        skipped_count=len(self.sources),
+                    ),
+                    SimpleNamespace(
+                        sources=self.sources,
+                        created_count=0,
+                        skipped_count=len(self.sources),
+                    ),
+                ],
             ) as collect_mock,
             patch(
                 "apps.catalog.services.research.research_pipeline.evaluate_source",
@@ -199,7 +211,7 @@ class OrchestratorEndToEndTests(TestCase):
                 "include_images": False,
             })
 
-        collect_mock.assert_called_once()
+        self.assertEqual(collect_mock.call_count, 3)
         self.assertEqual(evaluate_mock.call_count, 2)
         tavily_client.return_value.extract.assert_called_once()
         self.assertEqual(self.research_client.calls, 1)
