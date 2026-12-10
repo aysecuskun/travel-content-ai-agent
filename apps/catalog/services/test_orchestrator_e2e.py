@@ -323,19 +323,6 @@ class FakeImageDownloadResponse:
         pass
 
 
-class FakeImageDownloadSession:
-    """Prevents network access while exercising real image validation/storage."""
-
-    def __init__(self, content):
-        self.response = FakeImageDownloadResponse(content)
-
-    def get(self, *args, **kwargs):
-        return self.response
-
-    def close(self):
-        pass
-
-
 class OrchestratorEndToEndTests(TestCase):
     """Exercise the real agent pipeline with controlled external responses."""
 
@@ -374,10 +361,6 @@ class OrchestratorEndToEndTests(TestCase):
             image_buffer,
             format="JPEG",
         )
-        fake_download_session = FakeImageDownloadSession(
-            image_buffer.getvalue()
-        )
-
         with (
             patch(
                 "apps.catalog.services.research.source_collector."
