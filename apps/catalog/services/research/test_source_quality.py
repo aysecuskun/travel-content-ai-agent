@@ -157,6 +157,7 @@ class ResearchSourceQualityTests(TestCase):
         self.assertEqual(result.evaluated_count, 1)
         self.assertEqual(result.processed_count, 1)
         self.assertEqual(result.extract_eligible_count, 1)
+        self.assertEqual(mock_collect.call_count, 3)
         mock_tavily_client.return_value.extract.assert_called_once()
 
     @patch("apps.catalog.services.research.research_pipeline.TavilySearchClient")
