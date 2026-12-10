@@ -390,6 +390,7 @@ class OrchestratorEndToEndTests(TestCase):
             result = self.orchestrator.run(
                 WorkflowRequest(
                     discovery_run_id=self.discovery_run.pk,
+                    subject_name="Galata Kulesi",
                     requested_by="orchestrator-e2e-test",
                     max_iterations=1,
                     include_images=True,
