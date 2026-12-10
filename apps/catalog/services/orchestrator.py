@@ -995,9 +995,12 @@ class Orchestrator:
             or ""
         ).strip()
 
+        # discovery_goal describes the workflow objective; it is not a
+        # search phrase. Keep provider queries focused on the destination
+        # and its geographic context. The research pipeline adds dedicated
+        # official and academic discovery queries independently.
         query_parts = [
             subject_name,
-            (discovery_run.discovery_goal or "").strip(),
             (discovery_run.city or "").strip(),
             (discovery_run.country or "").strip(),
         ]
