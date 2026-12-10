@@ -35,6 +35,7 @@ class OrchestratorQualityRoutingTests(TestCase):
     def request(self):
         return {
             "discovery_run_id": self.run_record.pk,
+            "subject_name": "Galata Kulesi",
             "requested_by": "quality-routing-test",
             "max_iterations": 2,
             "include_images": False,
