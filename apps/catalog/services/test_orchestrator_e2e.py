@@ -395,8 +395,10 @@ class OrchestratorEndToEndTests(TestCase):
                 return_value=fake_http_session,
             ),
             patch(
-                "apps.catalog.services.images.image_downloader.requests.Session",
-                return_value=fake_download_session,
+                "apps.catalog.services.images.image_downloader._request_image",
+                return_value=FakeImageDownloadResponse(
+                    image_buffer.getvalue()
+                ),
             ),
             patch(
                 "apps.catalog.services.images.image_downloader._validate_public_dns",
