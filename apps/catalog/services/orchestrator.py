@@ -30,6 +30,7 @@ from apps.catalog.models import (
     DiscoveryCandidateReview,
     DiscoveryEvidence,
     DiscoveryRun,
+    ImageCandidate,
     ImageSearchRun,
     OrchestratorWorkflow,
 )
@@ -1352,7 +1353,7 @@ class Orchestrator:
             image_result = self.image_agent.process_search_run(
                 search_run,
                 client=self.image_client,
-                download_images=False,
+                download_images=True,
             )
 
             if image_result is None:
@@ -1406,7 +1407,11 @@ class Orchestrator:
             seen_candidate_ids = set()
             for candidate_result in candidate_results:
                 required_candidate_fields = (
-                    "candidate_id", "evidence_package", "error",
+                    "candidate_id",
+                    "evidence_package",
+                    "error",
+                    "download_result",
+                    "download_error",
                 )
                 missing_candidate_fields = [
                     field for field in required_candidate_fields
@@ -1448,6 +1453,90 @@ class Orchestrator:
                         "Image Agent aday hata açıklaması metin olmalıdır."
                     )
 
+                if not isinstance(candidate_result.download_error, str):
+                    raise ValueError(
+                        "Image Agent indirme hata açıklaması metin olmalıdır."
+                    )
+
+                download_result = candidate_result.download_result
+                if download_result is not None:
+                    if not isinstance(download_result, dict):
+                        raise ValueError(
+                            "Image Agent download_result alanı sözlük veya None olmalıdır."
+                        )
+
+                    expected_download_fields = {
+                        "candidate_id",
+                        "file_name",
+                        "width",
+                        "height",
+                        "file_format",
+                        "sha256",
+                    }
+                    if not expected_download_fields.issubset(download_result):
+                        raise ValueError(
+                            "Image Agent indirme sonucu gerekli dosya bilgilerini içermiyor."
+                        )
+
+                    if download_result["candidate_id"] != candidate_id:
+                        raise ValueError(
+                            "Image Agent indirme sonucu farklı bir candidate_id içeriyor."
+                        )
+
+                    if (
+                        not isinstance(download_result["file_name"], str)
+                        or not download_result["file_name"].strip()
+                        or isinstance(download_result["width"], bool)
+                        or not isinstance(download_result["width"], int)
+                        or download_result["width"] < 1
+                        or isinstance(download_result["height"], bool)
+                        or not isinstance(download_result["height"], int)
+                        or download_result["height"] < 1
+                        or download_result["file_format"] not in {"jpeg", "png", "webp"}
+                        or not isinstance(download_result["sha256"], str)
+                        or len(download_result["sha256"]) != 64
+                        or any(
+                            character not in "0123456789abcdef"
+                            for character in download_result["sha256"].lower()
+                        )
+                    ):
+                        raise ValueError(
+                            "Image Agent indirme sonucu geçersiz dosya metadata'sı içeriyor."
+                        )
+
+                    try:
+                        persisted_candidate = ImageCandidate.objects.get(
+                            pk=candidate_id,
+                            search_run=search_run,
+                        )
+                    except ImageCandidate.DoesNotExist as exc:
+                        raise ValueError(
+                            "İndirilen görsel adayı ilgili ImageSearchRun kaydında bulunamadı."
+                        ) from exc
+
+                    if (
+                        not persisted_candidate.image_file
+                        or persisted_candidate.image_file.name
+                        != download_result["file_name"]
+                        or persisted_candidate.width != download_result["width"]
+                        or persisted_candidate.height != download_result["height"]
+                        or persisted_candidate.file_format
+                        != download_result["file_format"]
+                        or persisted_candidate.file_hash_sha256
+                        != download_result["sha256"]
+                        or not persisted_candidate.image_file.storage.exists(
+                            persisted_candidate.image_file.name
+                        )
+                    ):
+                        raise ValueError(
+                            "Image Agent indirme sonucu kalıcı dosya kaydıyla eşleşmiyor."
+                        )
+
+                    if candidate_result.download_error:
+                        raise ValueError(
+                            "Image Agent aynı aday için hem indirme sonucu hem hata döndürdü."
+                        )
+
         except Exception as exc:
             self._record_failure(
                 agent_results=agent_results,
@@ -1473,6 +1562,14 @@ class Orchestrator:
 
         failed_candidates = (
             len(candidate_results) - successful_candidates
+        )
+        downloaded_candidates = sum(
+            1 for candidate in candidate_results
+            if candidate.download_result is not None
+        )
+        download_failed_candidates = sum(
+            1 for candidate in candidate_results
+            if bool(candidate.download_error)
         )
 
         image_status = str(
@@ -1521,6 +1618,8 @@ class Orchestrator:
             "updated": image_result.updated,
             "successful_candidates": successful_candidates,
             "failed_candidates": failed_candidates,
+            "downloaded_candidates": downloaded_candidates,
+            "download_failed_candidates": download_failed_candidates,
             "candidate_ids": [
                 candidate.candidate_id
                 for candidate in candidate_results
@@ -1541,9 +1640,22 @@ class Orchestrator:
 
         agent_results.append(image_execution)
 
-        # Record every candidate without an evidence package.
-        # An empty error string must not hide a failed candidate.
+        # Record download failures independently from rights evidence.
+        # A failed download must not prevent Copyright Agent from assessing
+        # an otherwise valid evidence package.
         for candidate_result in candidate_results:
+            if candidate_result.download_error:
+                self._record_failure(
+                    agent_results=agent_results,
+                    workflow_id=workflow_id,
+                    agent_name="image_agent",
+                    subject_type="IMAGE_CANDIDATE",
+                    subject_id=candidate_result.candidate_id,
+                    iteration=iteration,
+                    error_code="IMAGE_DOWNLOAD_FAILED",
+                    error_message=candidate_result.download_error,
+                )
+
             if candidate_result.evidence_package is None:
                 candidate_error = (
                     candidate_result.error
