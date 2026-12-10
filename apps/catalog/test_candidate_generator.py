@@ -346,7 +346,7 @@ class CandidateGeneratorTests(TestCase):
             "LLM bağlantı hatası"
         )
 
-        with self.assertRaises(CandidateGenerationError):
+        with self.assertRaises(CandidateGenerationError) as context:
             generate_candidates(
                 llm_client=self.llm_client,
                 subject="Galata Kulesi",
@@ -355,6 +355,8 @@ class CandidateGeneratorTests(TestCase):
                 item_type="destination",
                 sources=[self.source],
             )
+
+        self.assertIn("RuntimeError: LLM bağlantı hatası", str(context.exception))
 
     def test_generator_does_not_create_catalog_records(self):
         result = self.generate()
@@ -501,11 +503,13 @@ class OpenAIJSONClientTests(TestCase):
 
         client = OpenAIJSONClient()
 
-        with self.assertRaises(OpenAIResponseError):
+        with self.assertRaises(OpenAIResponseError) as context:
             client.generate_json(
                 "System prompt",
                 "User prompt",
             )
+
+        self.assertIn("RuntimeError: Simulated API error", str(context.exception))
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": "test-api-key"})
     @patch(
