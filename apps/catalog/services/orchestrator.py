@@ -61,7 +61,7 @@ from apps.catalog.services.orchestrator_quality_decision import (
 logger = logging.getLogger(__name__)
 
 ORCHESTRATOR_NAME = "orchestrator_agent"
-ORCHESTRATOR_VERSION = "0.6.0"
+ORCHESTRATOR_VERSION = "0.7.0"
 
 
 class OrchestratorError(Exception):
@@ -1478,9 +1478,13 @@ class Orchestrator:
                             "Image Agent indirme sonucu gerekli dosya bilgilerini içermiyor."
                         )
 
-                    if download_result["candidate_id"] != candidate_id:
+                    if (
+                        isinstance(download_result["candidate_id"], bool)
+                        or not isinstance(download_result["candidate_id"], int)
+                        or download_result["candidate_id"] != candidate_id
+                    ):
                         raise ValueError(
-                            "Image Agent indirme sonucu farklı bir candidate_id içeriyor."
+                            "Image Agent indirme sonucu farklı veya geçersiz bir candidate_id içeriyor."
                         )
 
                     if (
