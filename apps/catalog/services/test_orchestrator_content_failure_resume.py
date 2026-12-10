@@ -85,20 +85,21 @@ class OrchestratorContentFailureResumeTests(TestCase):
         }
 
     def test_retries_content_without_rerunning_research_and_only_once(self):
-        draft = ContentDraft.objects.create(
-            discovery_run=self.discovery_run,
-            catalog_item=self.catalog_item,
-            version=1,
-            story="Galata Kulesi hakkında kaynaklı taslak.",
-            status=ContentDraft.Status.PENDING_REVIEW,
-        )
-        content_result = SimpleNamespace(
-            catalog_item_id=self.catalog_item.pk,
-            draft_id=draft.pk,
-            used_source_ids=[],
-            skipped_source_count=0,
-            message="Content draft generated.",
-        )
+        def generate_draft(**kwargs):
+            draft = ContentDraft.objects.create(
+                discovery_run=self.discovery_run,
+                catalog_item=self.catalog_item,
+                version=1,
+                story="Galata Kulesi hakkında kaynaklı taslak.",
+                status=ContentDraft.Status.PENDING_REVIEW,
+            )
+            return SimpleNamespace(
+                catalog_item_id=self.catalog_item.pk,
+                draft_id=draft.pk,
+                used_source_ids=[],
+                skipped_source_count=0,
+                message="Content draft generated.",
+            )
 
         with (
             patch(
@@ -118,7 +119,7 @@ class OrchestratorContentFailureResumeTests(TestCase):
             with patch.object(
                 orchestrator.content_agent,
                 "generate_content",
-                return_value=content_result,
+                side_effect=generate_draft,
             ):
                 result = orchestrator.resume_after_content_failure(
                     self.workflow_id,
