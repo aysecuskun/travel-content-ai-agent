@@ -533,6 +533,9 @@ class ImageAgentTests(TestCase):
         )
 
     @patch(
+        "apps.catalog.services.images.image_agent.verify_image_rights"
+    )
+    @patch(
         "apps.catalog.services.images.image_agent.download_wikimedia_image"
     )
     @patch(
@@ -546,8 +549,9 @@ class ImageAgentTests(TestCase):
         mock_search,
         mock_build_package,
         mock_download,
+        mock_verify,
     ):
-        ImageRightsVerification.objects.create(
+        verification = ImageRightsVerification.objects.create(
             image_candidate=self.candidate,
             decision=ImageRightsVerification.Decision.REVIEW,
             verifier_name="test_verifier",
@@ -565,6 +569,7 @@ class ImageAgentTests(TestCase):
         mock_search.return_value = self.make_search_result()
         mock_build_package.return_value = package
         mock_download.return_value = download_result
+        mock_verify.return_value = verification
 
         result = self.agent.process_search_run(
             self.search_run,
@@ -572,12 +577,18 @@ class ImageAgentTests(TestCase):
         )
 
         mock_download.assert_called_once_with(self.candidate)
+        mock_verify.assert_called_once_with(self.candidate)
+        mock_build_package.assert_called_once_with(self.candidate)
 
         candidate_result = result.candidate_results[0]
 
         self.assertEqual(
             candidate_result.download_result,
             download_result,
+        )
+        self.assertEqual(
+            candidate_result.verification_id,
+            verification.pk,
         )
         self.assertEqual(
             candidate_result.decision,
