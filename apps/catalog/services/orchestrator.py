@@ -61,7 +61,7 @@ from apps.catalog.services.orchestrator_quality_decision import (
 logger = logging.getLogger(__name__)
 
 ORCHESTRATOR_NAME = "orchestrator_agent"
-ORCHESTRATOR_VERSION = "0.8.0"
+ORCHESTRATOR_VERSION = "0.9.0"
 
 
 class OrchestratorError(Exception):
@@ -954,12 +954,17 @@ class Orchestrator:
                     and item.get("reason") == "CONTENT_RETRY"
                     for item in (record.transitions or [])
                 )
+                existing_drafts = ContentDraft.objects.filter(
+                    discovery_run=discovery_run,
+                    catalog_item_id__in=record.catalog_item_ids,
+                ).exists()
                 if (
                     "Hiçbir katalog kaydı için içerik taslağı" not in review_reason
                     or not record.catalog_item_ids
                     or not has_failed_content
                     or has_successful_content
                     or already_retried
+                    or existing_drafts
                 ):
                     raise OrchestratorError(
                         "Workflow yalnızca ilk Content Agent başarısızlığından sonra devam ettirilebilir."
