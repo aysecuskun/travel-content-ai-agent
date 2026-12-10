@@ -328,8 +328,7 @@ class OrchestratorEndToEndTests(TestCase):
 
     def setUp(self):
         self.discovery_run = DiscoveryRun.objects.create(
-            # Research Agent uses this value as subject_name.
-            # It must match the source titles for relevance evaluation.
+            # The workflow request supplies the destination explicitly.
             name="Galata Kulesi",
             item_type=DiscoveryRun.ItemType.DESTINATION,
             country="Türkiye",
