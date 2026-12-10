@@ -61,7 +61,7 @@ from apps.catalog.services.orchestrator_quality_decision import (
 logger = logging.getLogger(__name__)
 
 ORCHESTRATOR_NAME = "orchestrator_agent"
-ORCHESTRATOR_VERSION = "0.7.0"
+ORCHESTRATOR_VERSION = "0.8.0"
 
 
 class OrchestratorError(Exception):
