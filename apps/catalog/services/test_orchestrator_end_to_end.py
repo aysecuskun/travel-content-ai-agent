@@ -193,6 +193,7 @@ class OrchestratorEndToEndTests(TestCase):
                 max_results=2,
             ).run({
                 "discovery_run_id": self.discovery_run.pk,
+                "subject_name": "Galata Kulesi",
                 "requested_by": "orchestrator-e2e-test",
                 "max_iterations": 2,
                 "include_images": False,
