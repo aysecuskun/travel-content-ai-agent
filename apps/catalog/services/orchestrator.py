@@ -221,6 +221,7 @@ class Orchestrator:
             transitions = []
             research_result = self._run_research(
                 discovery_run=discovery_run,
+                subject_name=request.subject_name,
                 workflow_id=workflow_id,
                 iteration=state.iteration,
                 agent_results=agent_results,
@@ -978,14 +979,20 @@ class Orchestrator:
         self,
         *,
         discovery_run,
+        subject_name=None,
         workflow_id,
         iteration,
         agent_results,
     ):
         """Execute Research Agent and record its result."""
 
+        # DiscoveryRun.name is a batch label, not necessarily the destination.
+        # Keep the fallback for older clients; new workflows should pass the
+        # actual destination through WorkflowRequest.subject_name.
         subject_name = (
-            discovery_run.name or ""
+            subject_name
+            or discovery_run.name
+            or ""
         ).strip()
 
         query_parts = [
@@ -1025,6 +1032,50 @@ class Orchestrator:
                     output={
                         "discovery_run_id": result.discovery_run_id,
                         "status": result.status,
+                        "outcome": (
+                            "CANDIDATES_FOUND"
+                            if result.created_items or result.matched_items
+                            else "REVIEW_REQUIRED"
+                            if result.reviews
+                            else "NO_CANDIDATES"
+                        ),
+                        "research_metrics": {
+                            "collected_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "collected_count",
+                                0,
+                            ),
+                            "reused_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "reused_source_count",
+                                0,
+                            ),
+                            "evaluated_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "evaluated_count",
+                                0,
+                            ),
+                            "processed_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "processed_count",
+                                0,
+                            ),
+                            "pending_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "pending_count",
+                                0,
+                            ),
+                            "rejected_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "rejected_count",
+                                0,
+                            ),
+                            "candidate_eligible_sources": getattr(
+                                getattr(result, "research_result", None),
+                                "extract_eligible_count",
+                                0,
+                            ),
+                        },
                         "created_item_ids": [
                             item.pk
                             for item in result.created_items
@@ -1919,34 +1970,44 @@ class Orchestrator:
             getattr(research_result, "reviews", []) or []
         )
 
+        # Pending duplicate reviews are handled by the dedicated gate before
+        # this method is reached. With no CatalogItem and no pending review,
+        # there is nothing for a human to approve: finish with an explicit
+        # no-output outcome instead of creating a misleading review request.
         if pending_reviews:
             reason = (
                 "Research Agent tamamlandı ancak "
                 f"{len(pending_reviews)} aday insan incelemesi "
                 "beklediği için içerik işleme aşamasına geçilmedi."
             )
+            state.status = "WAITING_FOR_REVIEW"
+            state.current_stage = "HUMAN_REVIEW"
+            review = HumanReviewRequest(
+                workflow_id=state.workflow_id,
+                subject_type="DISCOVERY_RUN",
+                subject_id=str(discovery_run.pk),
+                reason=reason,
+            )
+            target_stage = "HUMAN_REVIEW"
+            transition_reason = "REVIEW_REQUIRED"
         else:
             reason = (
-                "Research Agent tamamlandı ancak işlenecek "
-                "bir CatalogItem oluşturulmadı veya eşleştirilmedi."
+                "Araştırma tamamlandı ancak kullanılabilir kaynaklardan "
+                "destinasyon adayı üretilemedi. Yeni kaynak veya daha "
+                "uygun araştırma girdisi gerekiyor."
             )
-
-        state.status = "WAITING_FOR_REVIEW"
-        state.current_stage = "HUMAN_REVIEW"
-
-        review = HumanReviewRequest(
-            workflow_id=state.workflow_id,
-            subject_type="DISCOVERY_RUN",
-            subject_id=str(discovery_run.pk),
-            reason=reason,
-        )
+            state.status = "COMPLETED"
+            state.current_stage = "COMPLETED"
+            review = None
+            target_stage = "COMPLETED"
+            transition_reason = "NO_CANDIDATES"
 
         transitions.append(
             self._transition(
                 state.workflow_id,
                 "RESEARCH",
-                "HUMAN_REVIEW",
-                "AGENT_COMPLETED",
+                target_stage,
+                transition_reason,
                 state.iteration,
                 reason,
             )
