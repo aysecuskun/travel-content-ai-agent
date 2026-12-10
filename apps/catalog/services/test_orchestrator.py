@@ -84,6 +84,27 @@ class OrchestratorTests(TestCase):
 
         with self.assertRaises(OrchestratorError):
             self.orchestrator.run(request)
+ 
+    @patch(
+        "apps.catalog.services.orchestrator.run_research_agent",
+        side_effect=RuntimeError("stop after query capture"),
+    )
+    def test_research_query_excludes_workflow_discovery_goal(
+        self,
+        mock_research,
+    ):
+        self.orchestrator._run_research(
+            discovery_run=self.discovery_run,
+            subject_name="Galata Kulesi",
+            workflow_id="query-test",
+            iteration=0,
+            agent_results=[],
+        )
+
+        self.assertEqual(
+            mock_research.call_args.kwargs["query"],
+            "Galata Kulesi İstanbul Türkiye",
+        )
 
     @patch(
         "apps.catalog.services.orchestrator.run_research_agent",
