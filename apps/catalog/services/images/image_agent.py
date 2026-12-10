@@ -174,18 +174,6 @@ class ImageAgent:
                 error="Aday için hak doğrulama kaydı bulunamadı.",
             )
 
-        try:
-            evidence_package = build_image_evidence_package(candidate)
-
-        except ImageEvidencePackageBuilderError as exc:
-            return ImageAgentCandidateResult(
-                candidate_id=candidate.pk,
-                verification_id=verification.pk,
-                decision=verification.decision,
-                evidence_package=None,
-                error=f"Evidence Package oluşturulamadı: {exc}",
-            )
-
         download_result = None
         download_error = ""
 
@@ -200,6 +188,43 @@ class ImageAgent:
                 download_error = (
                     f"Görsel indirme işlemi başarısız: {exc}"
                 )
+
+            if download_result is not None:
+                # The downloaded file hash becomes part of the candidate's
+                # rights metadata. Refresh and verify that new state before
+                # building the package consumed by Copyright Agent.
+                candidate.refresh_from_db()
+
+                try:
+                    verification = verify_image_rights(candidate)
+                except Exception as exc:
+                    return ImageAgentCandidateResult(
+                        candidate_id=candidate.pk,
+                        verification_id=None,
+                        decision=None,
+                        evidence_package=None,
+                        download_result=download_result,
+                        error=(
+                            "İndirilen görselin güncel metadata bilgileri "
+                            "için hak doğrulaması yenilenemedi: "
+                            f"{exc}"
+                        ),
+                        download_error=download_error,
+                    )
+
+        try:
+            evidence_package = build_image_evidence_package(candidate)
+
+        except ImageEvidencePackageBuilderError as exc:
+            return ImageAgentCandidateResult(
+                candidate_id=candidate.pk,
+                verification_id=verification.pk,
+                decision=verification.decision,
+                evidence_package=None,
+                download_result=download_result,
+                error=f"Evidence Package oluşturulamadı: {exc}",
+                download_error=download_error,
+            )
 
         return ImageAgentCandidateResult(
             candidate_id=candidate.pk,
