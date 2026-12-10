@@ -38,7 +38,7 @@ from apps.catalog.services.images.image_downloader import (
 
 
 IMAGE_AGENT_NAME = "image_agent"
-IMAGE_AGENT_VERSION = "0.2.0"
+IMAGE_AGENT_VERSION = "0.2.1"
 
 
 class ImageAgentError(Exception):
@@ -161,7 +161,12 @@ class ImageAgent:
         *,
         download_image: bool = False,
     ) -> ImageAgentCandidateResult:
-        """Build a package using the verification already created by search."""
+        """Build a current package, refreshing verification after download.
+
+        A successful download changes the candidate's content hash, which is
+        part of its rights metadata snapshot. Reverify that updated state
+        before creating the Copyright Agent handoff package.
+        """
 
         verification = self._get_latest_verification(candidate)
 
