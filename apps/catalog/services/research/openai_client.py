@@ -106,7 +106,8 @@ class OpenAIJSONClient:
 
         except Exception as exc:
             raise OpenAIResponseError(
-                "OpenAI API isteği başarısız oldu."
+                "OpenAI API isteği başarısız oldu. "
+                f"Neden: {type(exc).__name__}: {exc}"
             ) from exc
 
         if response.status != "completed":
