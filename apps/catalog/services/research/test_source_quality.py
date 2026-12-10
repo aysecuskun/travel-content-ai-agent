@@ -119,6 +119,48 @@ class ResearchSourceQualityTests(TestCase):
 
     @patch("apps.catalog.services.research.research_pipeline.TavilySearchClient")
     @patch("apps.catalog.services.research.research_pipeline.collect_sources")
+    def test_candidate_generation_source_pool_includes_prior_run_sources(
+        self,
+        mock_collect,
+        mock_tavily_client,
+    ):
+        prior_source = self.make_source(
+            "https://ktb.gov.tr/galata-kulesi",
+            "0.950",
+        )
+        mock_collect.return_value = SimpleNamespace(
+            sources=[],
+            created_count=0,
+            skipped_count=0,
+        )
+        mock_tavily_client.return_value.extract.return_value = {
+            "results": [],
+            "failed_results": [{
+                "url": prior_source.source_url,
+                "error": "Extract unavailable in test",
+            }],
+        }
+
+        result = run_research_pipeline(
+            discovery_run=self.run,
+            query="Galata Kulesi İstanbul",
+            subject_name="Galata Kulesi",
+            max_content_length=5000,
+        )
+
+        self.assertEqual(
+            [source.pk for source in result.sources],
+            [prior_source.pk],
+        )
+        self.assertEqual(result.collected_count, 0)
+        self.assertEqual(result.reused_source_count, 1)
+        self.assertEqual(result.evaluated_count, 1)
+        self.assertEqual(result.processed_count, 1)
+        self.assertEqual(result.extract_eligible_count, 1)
+        mock_tavily_client.return_value.extract.assert_called_once()
+
+    @patch("apps.catalog.services.research.research_pipeline.TavilySearchClient")
+    @patch("apps.catalog.services.research.research_pipeline.collect_sources")
     def test_extract_is_skipped_for_low_reliability_source(
         self,
         mock_collect,
