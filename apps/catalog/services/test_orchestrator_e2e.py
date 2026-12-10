@@ -583,8 +583,37 @@ class OrchestratorEndToEndTests(TestCase):
             2,
         )
 
-        verification = ImageRightsVerification.objects.get(
+        verifications = ImageRightsVerification.objects.filter(
             image_candidate=image_candidate,
+        ).order_by("created_at", "id")
+
+        self.assertEqual(
+            verifications.count(),
+            2,
+            msg=(
+                "İlk hak doğrulaması ve indirme sonrası güncel metadata "
+                "doğrulaması ayrı, değiştirilemez kayıtlar olarak saklanmalı."
+            ),
+        )
+
+        initial_verification = verifications.first()
+        verification = verifications.last()
+
+        self.assertNotEqual(
+            initial_verification.metadata_snapshot,
+            verification.metadata_snapshot,
+            msg=(
+                "İndirme sonrası doğrulama, dosya hash'i dahil güncel "
+                "metadata snapshot'ını taşımalı."
+            ),
+        )
+        self.assertEqual(
+            verification.metadata_snapshot,
+            image_candidate.get_rights_metadata_snapshot(),
+            msg=(
+                "En son hak doğrulaması güncel ImageCandidate metadata "
+                "snapshot'ıyla eşleşmeli."
+            ),
         )
 
         self.assertTrue(verification.decision)
