@@ -26,6 +26,7 @@ class ResearchPipelineResult:
 
     collected_count: int = 0
     collection_skipped_count: int = 0
+    reused_source_count: int = 0
 
     evaluated_count: int = 0
     processed_count: int = 0
@@ -225,10 +226,22 @@ def run_research_pipeline(
             "Araştırma kaynakları toplanamadı."
         ) from exc
 
+    # Candidate generation must consider the complete source set accumulated
+    # by this DiscoveryRun, not only URLs returned by the latest Search call.
+    # Re-evaluate every source against the explicit subject so stale relevance
+    # decisions from an earlier query cannot silently survive.
+    all_sources = list(
+        discovery_run.source_results.order_by("pk")
+    )
+
     result = ResearchPipelineResult(
-        sources=collection.sources,
+        sources=all_sources,
         collected_count=collection.created_count,
         collection_skipped_count=collection.skipped_count,
+        reused_source_count=max(
+            0,
+            len(all_sources) - collection.created_count,
+        ),
     )
 
     eligible_sources = []
