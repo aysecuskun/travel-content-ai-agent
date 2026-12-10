@@ -264,7 +264,8 @@ def run_research_agent(
             raise
 
         raise ResearchAgentError(
-            "Research Agent iş akışı tamamlanamadı."
+            "Research Agent iş akışı tamamlanamadı. "
+            f"Neden: {type(exc).__name__}: {exc}"
         ) from exc
 
     try:
@@ -281,7 +282,8 @@ def run_research_agent(
             raise
 
         raise ResearchAgentError(
-            "Research Agent iş akışı tamamlanamadı."
+            "Research Agent iş akışı tamamlanamadı. "
+            f"Neden: {type(exc).__name__}: {exc}"
         ) from exc
 
     result.discovery_result = discovery_result
