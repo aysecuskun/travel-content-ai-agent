@@ -144,6 +144,28 @@ class CandidateGeneratorTests(TestCase):
             "government",
         )
 
+    def test_academic_and_encyclopedia_source_types_are_preserved(self):
+        source_type_cases = (
+            (
+                DiscoverySourceResult.SourceType.ACADEMIC,
+                "academic",
+            ),
+            (
+                DiscoverySourceResult.SourceType.ENCYCLOPEDIA,
+                "encyclopedia",
+            ),
+        )
+
+        for source_type, expected in source_type_cases:
+            with self.subTest(source_type=source_type):
+                self.source.source_type = source_type
+                self.source.save(update_fields=["source_type"])
+
+                result = self.generate()
+                evidence = result.candidates[0]["evidences"][0]
+
+                self.assertEqual(evidence["source_type"], expected)
+
     def test_source_reliability_is_taken_from_evaluated_source(self):
         result = self.generate()
 

@@ -200,6 +200,12 @@ def map_evidence_source_type(source):
     if source_type == DiscoverySourceResult.SourceType.GOVERNMENT:
         return DiscoveryEvidence.SourceType.GOVERNMENT
 
+    if source_type == DiscoverySourceResult.SourceType.ACADEMIC:
+        return DiscoveryEvidence.SourceType.ACADEMIC
+
+    if source_type == DiscoverySourceResult.SourceType.ENCYCLOPEDIA:
+        return DiscoveryEvidence.SourceType.ENCYCLOPEDIA
+
     if source_type == DiscoverySourceResult.SourceType.NEWS:
         return DiscoveryEvidence.SourceType.NEWS
 

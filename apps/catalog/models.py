@@ -431,6 +431,8 @@ class DiscoveryEvidence(models.Model):
     class SourceType(models.TextChoices):
         OFFICIAL = "official", "Resmî web sitesi"
         GOVERNMENT = "government", "Kamu kurumu"
+        ACADEMIC = "academic", "Akademik kaynak"
+        ENCYCLOPEDIA = "encyclopedia", "Ansiklopedi"
         TRAVEL_PLATFORM = "travel_platform", "Seyahat platformu"
         REVIEW_PLATFORM = "review_platform", "Değerlendirme platformu"
         TRAVEL_BLOG = "travel_blog", "Seyahat blogu"
