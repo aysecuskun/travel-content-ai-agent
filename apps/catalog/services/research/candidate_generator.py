@@ -367,7 +367,8 @@ def generate_candidates(
 
     except Exception as exc:
         raise CandidateGenerationError(
-            "LLM aday üretimi sırasında hata oluştu."
+            "LLM aday üretimi sırasında hata oluştu. "
+            f"Neden: {type(exc).__name__}: {exc}"
         ) from exc
 
     raw_candidates = parsed_response.get("candidates")
