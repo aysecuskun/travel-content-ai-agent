@@ -499,12 +499,14 @@ def _validate_content(data, selected_sources):
                 f"'{field}' bölümünün kaynak listesi geçersiz."
             )
 
-        # Kaynaksız bölüm yalnızca açık kanıt yetersizliği
-        # ifadesi içeriyorsa kabul edilir.
+        # Kaynaksız bölümde modelin serbest metnini korumayız:
+        # kanıtlanmamış iddiaları deterministik olarak abstention ile değiştiririz.
+        # Böylece modelin yetersizlik ifadesini unutması taslağı gereksiz yere
+        # durdurmaz ve hiçbir kaynaksız iddia taslağa taşınmaz.
         if not citations and not _has_insufficient_evidence_statement(text):
-            raise ContentGenerationError(
-                f"'{field}' bölümü kaynak içermiyor ve "
-                "kanıt yetersizliğini açıkça belirtmiyor."
+            text = (
+                "Mevcut güvenilir kaynaklarda bu bölümde aktarılabilecek "
+                "yeterli doğrulanmış bilgi bulunmamaktadır."
             )
 
         validated_citations = []
