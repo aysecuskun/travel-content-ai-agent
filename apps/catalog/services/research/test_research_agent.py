@@ -400,7 +400,7 @@ class ResearchAgentTests(TestCase):
         self,
         mock_pipeline,
     ):
-        """Version 0.2.0 supports destination discovery only."""
+        """Version 0.3.0 supports destination discovery only."""
 
         self.discovery_run.item_type = DiscoveryRun.ItemType.FOOD
         self.discovery_run.save(update_fields=["item_type"])
