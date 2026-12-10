@@ -139,7 +139,9 @@ class OrchestratorIntegrationTests(TestCase):
             verification_id=456,
             decision="REVIEW",
             evidence_package=evidence_package,
+            download_result=None,
             error=error,
+            download_error="",
         )
 
     def bind_image_result_to_search_run(self, image_result, search_run):
@@ -349,7 +351,7 @@ class OrchestratorIntegrationTests(TestCase):
             "Galata Kulesi İstanbul Türkiye",
         )
         self.assertIsNone(image_call.kwargs["client"])
-        self.assertFalse(
+        self.assertTrue(
             image_call.kwargs["download_images"]
         )
 
@@ -384,6 +386,78 @@ class OrchestratorIntegrationTests(TestCase):
             copyright_execution.output["publication_allowed"],
             False,
         )
+
+    @patch.object(
+        Orchestrator,
+        "_build_image_query",
+        return_value="Galata Kulesi İstanbul Türkiye",
+    )
+    def test_download_failure_is_recorded_without_blocking_copyright_review(
+        self,
+        mock_query,
+    ):
+        candidate_result = self.build_image_candidate(
+            evidence_package=object(),
+        )
+        candidate_result = SimpleNamespace(
+            **{
+                **vars(candidate_result),
+                "download_error": "Wikimedia dosyasına erişilemedi.",
+            }
+        )
+        image_result = self.build_image_result([candidate_result])
+        self.orchestrator.image_agent.process_search_run = Mock(
+            side_effect=lambda search_run, **kwargs: (
+                self.bind_image_result_to_search_run(image_result, search_run)
+            )
+        )
+        copyright_result = SimpleNamespace(
+            candidate_id=123,
+            verification_id=456,
+            assessment_id=789,
+            recommendation="REVIEW",
+            risk_level="MEDIUM",
+        )
+        copyright_mock = Mock(return_value=copyright_result)
+        self.orchestrator.copyright_agent.process_image_agent_result = copyright_mock
+
+        agent_results = []
+        self.orchestrator._run_images_and_copyright(
+            discovery_run=self.discovery_run,
+            catalog_item=self.item_one,
+            workflow_id="download-failure-workflow",
+            iteration=0,
+            agent_results=agent_results,
+        )
+
+        self.assertTrue(
+            self.orchestrator.image_agent.process_search_run.call_args.kwargs[
+                "download_images"
+            ]
+        )
+        copyright_mock.assert_called_once_with(candidate_result)
+
+        download_failure = next(
+            item for item in agent_results
+            if item.error_code == "IMAGE_DOWNLOAD_FAILED"
+        )
+        self.assertEqual(download_failure.status, "FAILED")
+        self.assertEqual(
+            download_failure.subject_id,
+            str(candidate_result.candidate_id),
+        )
+        copyright_execution = next(
+            item for item in agent_results
+            if item.agent_name == "copyright_agent"
+        )
+        self.assertEqual(copyright_execution.status, "SUCCESS")
+
+        image_execution = next(
+            item for item in agent_results
+            if item.agent_name == "image_agent"
+        )
+        self.assertEqual(image_execution.output["downloaded_candidates"], 0)
+        self.assertEqual(image_execution.output["download_failed_candidates"], 1)
 
     @patch.object(
         Orchestrator,
