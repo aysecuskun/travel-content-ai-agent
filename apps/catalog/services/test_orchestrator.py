@@ -513,7 +513,7 @@ class OrchestratorTests(TestCase):
         self.assertIn("boş sonuç", agent_results[0].error_message)
 
     def test_research_agent_result_for_another_run_is_rejected(self):
-        result, agent_results = self._run_research_with_mock_result(
+        result, agent_results, _ = self._run_research_with_mock_result(
             SimpleNamespace(
                 discovery_run_id=self.discovery_run.pk + 100,
                 status="completed",
@@ -537,7 +537,7 @@ class OrchestratorTests(TestCase):
         self.assertIn("farklı bir DiscoveryRun", agent_results[0].error_message)
 
     def test_research_agent_item_without_run_evidence_is_rejected(self):
-        result, agent_results = self._run_research_with_mock_result(
+        result, agent_results, _ = self._run_research_with_mock_result(
             SimpleNamespace(
                 discovery_run_id=self.discovery_run.pk,
                 status="completed",
