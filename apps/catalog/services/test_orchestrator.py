@@ -42,6 +42,7 @@ class OrchestratorTests(TestCase):
     def build_request(self, **overrides):
         data = {
             "discovery_run_id": self.discovery_run.pk,
+            "subject_name": "Galata Kulesi",
             "requested_by": "test",
             "max_iterations": 3,
             "include_images": False,
@@ -118,13 +119,14 @@ class OrchestratorTests(TestCase):
         Orchestrator,
         "_run_research",
     )
-    def test_no_catalog_items_requests_human_review(
+    def test_no_catalog_items_completes_without_false_human_review(
         self,
         mock_research,
     ):
         def research_side_effect(
             *,
             discovery_run,
+            subject_name=None,
             workflow_id,
             iteration,
             agent_results,
@@ -138,28 +140,17 @@ class OrchestratorTests(TestCase):
             self.build_request()
         )
 
-        self.assertEqual(
-            result.state.status,
-            "WAITING_FOR_REVIEW",
-        )
-        self.assertEqual(
-            result.state.current_stage,
-            "HUMAN_REVIEW",
-        )
-        self.assertIsNotNone(result.human_review)
-        self.assertEqual(
-            result.human_review.subject_type,
-            "DISCOVERY_RUN",
-        )
-        self.assertEqual(
-            result.human_review.subject_id,
-            str(self.discovery_run.pk),
-        )
-        self.assertEqual(
-            result.human_review.status,
-            "PENDING",
-        )
+        self.assertEqual(result.state.status, "COMPLETED")
+        self.assertEqual(result.state.current_stage, "COMPLETED")
+        self.assertIsNone(result.human_review)
+        self.assertEqual(result.transitions[-1].reason, "NO_CANDIDATES")
         self.assertFalse(result.publication_allowed)
+
+        workflow = OrchestratorWorkflow.objects.get(
+            workflow_id=result.state.workflow_id
+        )
+        self.assertEqual(workflow.status, OrchestratorWorkflow.Status.COMPLETED)
+        self.assertIsNone(workflow.human_review)
 
     @patch.object(
         Orchestrator,
@@ -178,6 +169,7 @@ class OrchestratorTests(TestCase):
         def research_side_effect(
             *,
             discovery_run,
+            subject_name=None,
             workflow_id,
             iteration,
             agent_results,
@@ -238,6 +230,7 @@ class OrchestratorTests(TestCase):
         def research_side_effect(
             *,
             discovery_run,
+            subject_name=None,
             workflow_id,
             iteration,
             agent_results,
@@ -332,6 +325,7 @@ class OrchestratorTests(TestCase):
         def research_side_effect(
             *,
             discovery_run,
+            subject_name=None,
             workflow_id,
             iteration,
             agent_results,
@@ -399,6 +393,7 @@ class OrchestratorTests(TestCase):
         def research_side_effect(
             *,
             discovery_run,
+            subject_name=None,
             workflow_id,
             iteration,
             agent_results,
@@ -456,6 +451,7 @@ class OrchestratorTests(TestCase):
             agent_results = []
             result = self.orchestrator._run_research(
                 discovery_run=self.discovery_run,
+                subject_name="Galata Kulesi",
                 workflow_id="research-validation-workflow",
                 iteration=0,
                 agent_results=agent_results,
