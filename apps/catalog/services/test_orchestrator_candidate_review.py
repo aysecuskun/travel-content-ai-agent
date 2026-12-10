@@ -80,6 +80,7 @@ class OrchestratorCandidateReviewTests(TestCase):
     def build_request(self, **overrides):
         data = {
             "discovery_run_id": self.discovery_run.pk,
+            "subject_name": "Galata Kulesi",
             "requested_by": "candidate-review-integration-test",
             "max_iterations": 3,
             "include_images": True,
