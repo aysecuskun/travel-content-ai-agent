@@ -18,6 +18,8 @@ TransitionReason = Literal[
     "ITERATION_LIMIT_REACHED",
     "ERROR",
     "WORKFLOW_COMPLETED",
+    "REVIEW_REQUIRED",
+    "NO_CANDIDATES",
 ]
 
 
