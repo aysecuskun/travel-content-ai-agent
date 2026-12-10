@@ -607,10 +607,22 @@ class ResearchPipelineTests(TestCase):
             content="Galata Kulesi'nin tarihçesi.",
         )
 
-        mock_collect_sources.return_value = self.create_collection([
-            first_source,
-            second_source,
-        ])
+        mock_collect_sources.side_effect = [
+            self.create_collection([
+                first_source,
+                second_source,
+            ]),
+            SimpleNamespace(
+                sources=[first_source, second_source],
+                created_count=0,
+                skipped_count=2,
+            ),
+            SimpleNamespace(
+                sources=[first_source, second_source],
+                created_count=0,
+                skipped_count=2,
+            ),
+        ]
 
         mock_client = mock_client_class.return_value
         mock_client.extract.return_value = {
