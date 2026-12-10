@@ -47,12 +47,6 @@ class QualityAssessmentEngineTests(TestCase):
                     "Galata Tower was built in the fourteenth century.",
                 )
             ],
-            "legends": [
-                self._citation(
-                    self.source_two,
-                    "The tower is a prominent example of medieval architecture.",
-                )
-            ],
             "why_visit": [
                 self._citation(
                     self.source_one,
@@ -71,10 +65,6 @@ class QualityAssessmentEngineTests(TestCase):
             "story": (
                 "Galata Tower is one of Istanbul's important historical "
                 "landmarks, with a long and distinctive architectural past."
-            ),
-            "legends": (
-                "The tower has inspired many stories and legends throughout "
-                "its history, becoming part of Istanbul's cultural identity."
             ),
             "why_visit": (
                 "Visitors can explore the tower's historical character and "
@@ -127,7 +117,7 @@ class QualityAssessmentEngineTests(TestCase):
             discovery_run=discovery_run or self.run,
             version=1,
             story=content["story"],
-            legends=content["legends"],
+            legends="",
             why_visit=content["why_visit"],
             visitor_tips=content["visitor_tips"],
             source_references=references,
@@ -148,13 +138,15 @@ class QualityAssessmentEngineTests(TestCase):
         assessment = self._assess(draft)
 
         self.assertEqual(
-    assessment.decision,
-    "PASS",
-    msg=(
-        f"Findings: {[(f.finding_code, f.description) for f in assessment.findings]}\n"
-        f"Checks: {[(c.check_name, c.status, c.reason) for c in assessment.checks]}"
-    ),
-)
+            assessment.decision,
+            "PASS",
+            msg=(
+                f"Findings: "
+                f"{[(f.finding_code, f.description) for f in assessment.findings]}\n"
+                f"Checks: "
+                f"{[(c.check_name, c.status, c.reason) for c in assessment.checks]}"
+            ),
+        )
         self.assertEqual(assessment.risk_level, "LOW")
         self.assertEqual(assessment.findings, [])
         self.assertTrue(assessment.review_required)

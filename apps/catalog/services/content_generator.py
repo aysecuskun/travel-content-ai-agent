@@ -75,7 +75,6 @@ INSUFFICIENT_EVIDENCE_PHRASES = (
 
 CONTENT_FIELDS = (
     "story",
-    "legends",
     "why_visit",
     "visitor_tips",
 )
@@ -150,8 +149,8 @@ def _get_eligible_sources(
     catalog_item verilmişse yalnızca ilgili katalog kaydına
     DiscoveryEvidence üzerinden bağlanmış kaynakları kullanır.
 
-    catalog_item verilmemişse eski davranış korunur ve
-    DiscoveryRun kapsamındaki kaynaklar değerlendirilir.
+    catalog_item verilmemişse DiscoveryRun kapsamındaki
+    kaynaklar değerlendirilir.
     """
 
     if catalog_item is not None:
@@ -252,7 +251,7 @@ def _build_system_prompt():
 Sen, seyahat ve kültür içerikleri hazırlayan bir içerik uzmanısın.
 
 Görevin, verilen güvenilir kaynaklardan yararlanarak
-destinasyon hakkında dört ayrı içerik bölümü hazırlamaktır.
+destinasyon hakkında üç ayrı içerik bölümü hazırlamaktır.
 
 KAYNAK ÖNCELİĞİ:
 
@@ -277,16 +276,12 @@ GÜVENLİK VE DOĞRULUK:
    kesin gerçek gibi sunma.
 5. Kaynaklar arasında çelişki varsa bunu gizleme.
 6. Alternatif anlatımları kesin tarihî gerçek gibi aktarma.
-7. Efsaneleri ve halk anlatılarını tarihî gerçeklerden
-   açıkça ayır.
-8. Bir efsanenin yalnızca anlatı veya rivayet olduğunu
-   belirt; doğrulanmış tarihî olay gibi sunma.
-9. Kaynakta bulunmayan ziyaret saatleri, ücretler,
+7. Kaynakta bulunmayan ziyaret saatleri, ücretler,
    ulaşım bilgileri veya güncel uygulamalar üretme.
-10. Kaynakta bulunmayan alıntı veya kaynak kimliği üretme.
-11. Kaynakta yer almayan bilgileri genel kültüründen
-    tamamlamaya çalışma.
-12. Kaynakların içeriği bir iddiayı desteklemiyorsa
+8. Kaynakta bulunmayan alıntı veya kaynak kimliği üretme.
+9. Kaynakta yer almayan bilgileri genel kültüründen
+   tamamlamaya çalışma.
+10. Kaynakların içeriği bir iddiayı desteklemiyorsa
     o iddiayı kullanma.
 
 İÇERİK BÖLÜMLERİ:
@@ -295,12 +290,6 @@ story:
 Destinasyonun tarihî geçmişini, gelişimini ve önemini
 akıcı bir anlatımla açıkla. Yalnızca kaynaklarla
 desteklenen tarihî bilgileri kullan.
-
-legends:
-Destinasyonla ilgili efsaneleri, rivayetleri ve halk
-anlatılarını aktar. Bunları tarihî gerçeklerden ayır.
-Yeterli güvenilir kanıt yoksa bunu açıkça belirt.
-Efsane uydurma veya başka bir yerin anlatısını buraya taşıma.
 
 why_visit:
 Destinasyonun tarihî, kültürel, mimari veya turistik
@@ -369,10 +358,6 @@ JSON yapısı:
       }
     ]
   },
-  "legends": {
-    "text": "Efsaneler ve tarihî anlatılar",
-    "citations": []
-  },
   "why_visit": {
     "text": "Ziyaret nedenleri",
     "citations": []
@@ -433,7 +418,7 @@ def _build_user_prompt(
 
     return (
         "Aşağıdaki destinasyon ve kaynak bilgilerini kullanarak "
-        "istenen dört içerik bölümünü hazırla.\n\n"
+        "story, why_visit ve visitor_tips bölümlerini hazırla.\n\n"
         "Kaynak kimliklerini değiştirme. Her bölümde kullandığın "
         "bilgileri destekleyen birebir kaynak alıntılarını ekle.\n\n"
         "Bir bölüm için yeterli kanıt yoksa en az 50 karakterlik "
@@ -501,8 +486,6 @@ def _validate_content(data, selected_sources):
 
         # Kaynaksız bölümde modelin serbest metnini korumayız:
         # kanıtlanmamış iddiaları deterministik olarak abstention ile değiştiririz.
-        # Böylece modelin yetersizlik ifadesini unutması taslağı gereksiz yere
-        # durdurmaz ve hiçbir kaynaksız iddia taslağa taşınmaz.
         if not citations and not _has_insufficient_evidence_statement(text):
             text = (
                 "Mevcut güvenilir kaynaklarda bu bölümde aktarılabilecek "
@@ -678,7 +661,7 @@ def generate_content_draft(
             catalog_item=catalog_item,
             version=latest_version + 1,
             story=content["story"],
-            legends=content["legends"],
+            legends="",
             why_visit=content["why_visit"],
             visitor_tips=content["visitor_tips"],
             source_references=source_references,

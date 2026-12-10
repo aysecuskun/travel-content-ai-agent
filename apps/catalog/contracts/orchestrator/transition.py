@@ -20,6 +20,7 @@ TransitionReason = Literal[
     "WORKFLOW_COMPLETED",
     "REVIEW_REQUIRED",
     "NO_CANDIDATES",
+    "CONTENT_RETRY",
 ]
 
 

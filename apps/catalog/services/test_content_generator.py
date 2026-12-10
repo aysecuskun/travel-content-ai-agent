@@ -64,8 +64,16 @@ class ContentGeneratorTests(TestCase):
             ),
         )
 
-        self.create_evidence(self.discovery_run, self.catalog_item, self.source_1)
-        self.create_evidence(self.discovery_run, self.catalog_item, self.source_2)
+        self.create_evidence(
+            self.discovery_run,
+            self.catalog_item,
+            self.source_1,
+        )
+        self.create_evidence(
+            self.discovery_run,
+            self.catalog_item,
+            self.source_2,
+        )
 
     def create_discovery_run(self, **overrides):
         data = {
@@ -101,7 +109,10 @@ class ContentGeneratorTests(TestCase):
             "discovery_run": discovery_run,
             "provider": "tavily",
             "search_query": "Galata Kulesi",
-            "source_url": f"https://example.com/{DiscoverySourceResult.objects.count() + 1}",
+            "source_url": (
+                f"https://example.com/"
+                f"{DiscoverySourceResult.objects.count() + 1}"
+            ),
             "source_title": title,
             "content": content,
             "source_type": DiscoverySourceResult.SourceType.GOVERNMENT,
@@ -152,10 +163,6 @@ class ContentGeneratorTests(TestCase):
                         ),
                     }
                 ],
-            },
-            "legends": {
-                "text": insufficient_evidence,
-                "citations": [],
             },
             "why_visit": {
                 "text": (
@@ -458,13 +465,15 @@ class ContentGeneratorTests(TestCase):
     def test_uncited_section_is_replaced_with_explicit_abstention(self):
         llm_client = self.create_llm_client()
         response = json.loads(llm_client.response)
-        response["legends"] = {
+
+        response["why_visit"] = {
             "text": (
-                "Galata Kulesi hakkında doğrulanmamış bir efsane "
-                "anlatımı; bu iddia kaynakla desteklenmiyor."
+                "Galata Kulesi hakkında doğrulanmamış bir iddia "
+                "ve kaynakla desteklenmeyen bir anlatım."
             ),
             "citations": [],
         }
+
         llm_client.response = json.dumps(response, ensure_ascii=False)
 
         result = generate_content_draft(
@@ -474,14 +483,16 @@ class ContentGeneratorTests(TestCase):
         )
 
         self.assertEqual(
-            result.draft.legends,
+            result.draft.why_visit,
             (
                 "Mevcut güvenilir kaynaklarda bu bölümde aktarılabilecek "
                 "yeterli doğrulanmış bilgi bulunmamaktadır."
             ),
         )
+
         self.assertEqual(
-            result.draft.source_references["legends"],
+            result.draft.source_references["why_visit"],
             [],
         )
 
+        self.assertEqual(result.draft.legends, "")

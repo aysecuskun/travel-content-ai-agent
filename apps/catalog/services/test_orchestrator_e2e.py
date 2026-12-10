@@ -188,11 +188,7 @@ class FakeContentLLMClient:
                 "bir yere sahip olan ve şehrin geçmişini yansıtan "
                 "kültürel miras yapılarından biridir."
             ),
-            "legends": (
-                "Galata Kulesi çevresinde zaman içinde çeşitli "
-                "anlatılar ve efsaneler oluşmuştur. Bu anlatılar "
-                "tarihî yapının kültürel bellekteki yerini gösterir."
-            ),
+           
             "why_visit": (
                 "Galata Kulesi, tarihî dokusu ve İstanbul ile "
                 "kurduğu görsel ilişki nedeniyle ziyaret edilmeye "
@@ -520,7 +516,7 @@ class OrchestratorEndToEndTests(TestCase):
         )
 
         self.assertTrue(draft.story)
-        self.assertTrue(draft.legends)
+        self.assertEqual(draft.legends, "")
         self.assertTrue(draft.why_visit)
         self.assertTrue(draft.visitor_tips)
 

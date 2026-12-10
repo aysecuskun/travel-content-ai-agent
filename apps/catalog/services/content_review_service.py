@@ -27,7 +27,6 @@ def _content_snapshot(draft):
     return {
         "version": draft.version,
         "story": draft.story,
-        "legends": draft.legends,
         "why_visit": draft.why_visit,
         "visitor_tips": draft.visitor_tips,
         "source_references": draft.source_references,

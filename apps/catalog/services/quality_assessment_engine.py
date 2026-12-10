@@ -25,7 +25,6 @@ ENGINE_VERSION = "0.1.0"
 
 CONTENT_FIELDS = (
     "story",
-    "legends",
     "why_visit",
     "visitor_tips",
 )
