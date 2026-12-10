@@ -36,7 +36,7 @@ from apps.catalog.services.research.source_evaluator import (
 
 
 RESEARCH_AGENT_NAME = "research_agent"
-RESEARCH_AGENT_VERSION = "0.3.0"
+RESEARCH_AGENT_VERSION = "0.4.0"
 
 
 class ResearchAgentError(Exception):
@@ -113,7 +113,7 @@ def _validate_discovery_run(discovery_run):
 
     if discovery_run.item_type != DiscoveryRun.ItemType.DESTINATION:
         raise ValueError(
-            "Research Agent v0.2.0 yalnızca destinasyon "
+            "Research Agent v0.4.0 yalnızca destinasyon "
             "keşif çalışmalarını destekler."
         )
 
