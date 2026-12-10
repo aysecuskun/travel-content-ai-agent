@@ -194,8 +194,8 @@ def run_research_pipeline(
 
     İşlem sırası:
 
-    1. Tavily Search ile kaynakları toplar.
-    2. Kaynakları konuya göre değerlendirir.
+    1. Tavily Search ile yeni kaynakları toplar.
+    2. DiscoveryRun içinde birikmiş tüm kaynakları konuya göre yeniden değerlendirir.
     3. PROCESSED durumundaki ve içerikleri belirlenen
        karakter sınırının altında olan kaynakları seçer.
     4. Seçilen URL'leri tek Extract isteğinde gönderir.
