@@ -602,6 +602,29 @@ class OrchestratorEndToEndTests(TestCase):
         # Copyright assessment persistence
         # --------------------------------------------------
 
+        copyright_executions = [
+            execution
+            for execution in result.agent_results
+            if execution.agent_name == "copyright_agent"
+        ]
+        self.assertEqual(
+            len(copyright_executions),
+            1,
+            msg=(
+                "Copyright Agent beklenen sayıda çalıştırılmadı. "
+                f"Agent sonuçları: {result.agent_results!r}"
+            ),
+        )
+        self.assertEqual(
+            copyright_executions[0].status,
+            "SUCCESS",
+            msg=(
+                "Copyright Agent değerlendirmeyi tamamlayamadı: "
+                f"{copyright_executions[0].error_code}: "
+                f"{copyright_executions[0].error_message}"
+            ),
+        )
+
         copyright_assessment = CopyrightAssessment.objects.get(
             image_candidate=image_candidate,
         )
