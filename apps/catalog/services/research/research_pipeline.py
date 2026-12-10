@@ -249,7 +249,11 @@ def run_research_pipeline(
                 "error": str(exc),
             })
 
-    if not collection.sources and collection.created_count == 0:
+    if (
+        not collection.sources
+        and collection.created_count == 0
+        and not discovery_run.source_results.exists()
+    ):
         raise ResearchPipelineError(
             "Araştırma kaynakları hiçbir arama kanalından toplanamadı."
         ) from (RuntimeError(str(collection_errors)) if collection_errors else None)
