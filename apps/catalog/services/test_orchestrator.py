@@ -443,23 +443,65 @@ class OrchestratorTests(TestCase):
         mock_research.assert_called_once()
         mock_collect_items.assert_called_once()
 
-    def _run_research_with_mock_result(self, research_result):
+    def _run_research_with_mock_result(
+        self,
+        research_result,
+        subject_name="Galata Kulesi",
+    ):
         with patch(
             "apps.catalog.services.orchestrator.run_research_agent",
             return_value=research_result,
-        ):
+        ) as mock_research:
             agent_results = []
             result = self.orchestrator._run_research(
                 discovery_run=self.discovery_run,
-                subject_name="Galata Kulesi",
+                subject_name=subject_name,
                 workflow_id="research-validation-workflow",
                 iteration=0,
                 agent_results=agent_results,
             )
-        return result, agent_results
+        return result, agent_results, mock_research
+
+    def test_explicit_subject_is_used_for_research_and_search_query(self):
+        research_result = SimpleNamespace(
+            discovery_run_id=self.discovery_run.pk,
+            status="completed",
+            created_items=[],
+            matched_items=[],
+            reviews=[],
+            errors=[],
+            candidates_found=0,
+            candidates_created=0,
+            duplicates_found=0,
+            failed_candidates=0,
+        )
+
+        result, agent_results, mock_research = (
+            self._run_research_with_mock_result(
+                research_result,
+                subject_name="Galata Kulesi",
+            )
+        )
+
+        self.assertIs(result, research_result)
+        mock_research.assert_called_once()
+        self.assertEqual(
+            mock_research.call_args.kwargs["subject_name"],
+            "Galata Kulesi",
+        )
+        self.assertTrue(
+            mock_research.call_args.kwargs["query"].startswith(
+                "Galata Kulesi "
+            )
+        )
+        self.assertEqual(agent_results[0].status, "SUCCESS")
+        self.assertEqual(
+            agent_results[0].output["outcome"],
+            "NO_CANDIDATES",
+        )
 
     def test_research_agent_empty_result_is_recorded_as_failure(self):
-        result, agent_results = self._run_research_with_mock_result(None)
+        result, agent_results, _ = self._run_research_with_mock_result(None)
 
         self.assertIsNone(result)
         self.assertEqual(len(agent_results), 1)
