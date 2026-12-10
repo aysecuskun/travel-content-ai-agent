@@ -94,7 +94,13 @@ class Orchestrator:
         self.copyright_agent = CopyrightAgent()
         self.quality_agent = QualityAgent()
 
-    def run(self, request, *, resume_workflow_id=None):
+    def run(
+        self,
+        request,
+        *,
+        resume_workflow_id=None,
+        resume_mode="candidate_review",
+    ):
         """Execute a workflow and quarantine unexpected runtime failures."""
 
         request = self._validate_request(request)
@@ -107,6 +113,7 @@ class Orchestrator:
                 discovery_run,
                 workflow_id,
                 resume_workflow_id=resume_workflow_id,
+                resume_mode=resume_mode,
             )
         except Exception as exc:
             logger.exception(
@@ -137,14 +144,16 @@ class Orchestrator:
         workflow_id,
         *,
         resume_workflow_id=None,
+        resume_mode="candidate_review",
     ):
-        """Execute a validated workflow or its Candidate Review continuation."""
+        """Execute a validated workflow continuation without rerunning Research."""
 
         if resume_workflow_id is not None:
             workflow_record = self._claim_workflow_for_resume(
                 resume_workflow_id=resume_workflow_id,
                 request=request,
                 discovery_run=discovery_run,
+                resume_mode=resume_mode,
             )
             workflow_id = str(workflow_record.workflow_id)
             state = WorkflowState(
@@ -189,9 +198,17 @@ class Orchestrator:
                     workflow_id,
                     "HUMAN_REVIEW",
                     "CONTENT",
-                    "HUMAN_APPROVED",
+                    (
+                        "HUMAN_APPROVED"
+                        if resume_mode == "candidate_review"
+                        else "CONTENT_RETRY"
+                    ),
                     state.iteration,
-                    "Bekleyen aday incelemeleri sonuçlandı; iş akışı devam ediyor.",
+                    (
+                        "Bekleyen aday incelemeleri sonuçlandı; iş akışı devam ediyor."
+                        if resume_mode == "candidate_review"
+                        else "Başarısız Content Agent aşaması güvenli biçimde yeniden başlatılıyor."
+                    ),
                 )
             )
             workflow_record.current_stage = "CONTENT"
@@ -709,9 +726,18 @@ class Orchestrator:
 
         # Any failed specialist execution must also be visible
         # in the final human review decision.
+        latest_execution_by_subject = {}
+        for execution in agent_results:
+            latest_execution_by_subject[
+                (
+                    execution.agent_name,
+                    execution.subject_type,
+                    execution.subject_id,
+                )
+            ] = execution
         agent_failures = any(
-            result.status == "FAILED"
-            for result in agent_results
+            execution.status == "FAILED"
+            for execution in latest_execution_by_subject.values()
         )
 
         if quality_requires_review:
@@ -849,6 +875,20 @@ class Orchestrator:
         return self.run(
             request,
             resume_workflow_id=workflow_id,
+            resume_mode="candidate_review",
+        )
+
+    def resume_after_content_failure(self, workflow_id, request):
+        """Retry a failed Content stage without rerunning Research.
+
+        This is a single, guarded retry for workflows where every Content
+        execution failed before producing a draft. A second retry is rejected.
+        """
+
+        return self.run(
+            request,
+            resume_workflow_id=workflow_id,
+            resume_mode="content_failure",
         )
 
     @staticmethod
@@ -857,6 +897,7 @@ class Orchestrator:
         resume_workflow_id,
         request,
         discovery_run,
+        resume_mode="candidate_review",
     ):
         """Atomically claim a paused workflow after all candidate reviews resolve."""
 
@@ -887,10 +928,44 @@ class Orchestrator:
                 if isinstance(record.human_review, dict)
                 else ""
             )
-            if "Candidate Review" not in review_reason:
-                raise OrchestratorError(
-                    "Bu workflow Candidate Review onayı sonrası devam ettirilemez."
+
+            if resume_mode == "candidate_review":
+                if "Candidate Review" not in review_reason:
+                    raise OrchestratorError(
+                        "Bu workflow Candidate Review onayı sonrası devam ettirilemez."
+                    )
+            elif resume_mode == "content_failure":
+                executions = record.agent_results or []
+                content_executions = [
+                    item for item in executions
+                    if isinstance(item, dict)
+                    and item.get("agent_name") == "content_agent"
+                ]
+                has_successful_content = any(
+                    item.get("status") == "SUCCESS"
+                    for item in content_executions
                 )
+                has_failed_content = any(
+                    item.get("status") == "FAILED"
+                    for item in content_executions
+                )
+                already_retried = any(
+                    isinstance(item, dict)
+                    and item.get("reason") == "CONTENT_RETRY"
+                    for item in (record.transitions or [])
+                )
+                if (
+                    "Hiçbir katalog kaydı için içerik taslağı" not in review_reason
+                    or not record.catalog_item_ids
+                    or not has_failed_content
+                    or has_successful_content
+                    or already_retried
+                ):
+                    raise OrchestratorError(
+                        "Workflow yalnızca ilk Content Agent başarısızlığından sonra devam ettirilebilir."
+                    )
+            else:
+                raise OrchestratorError("Geçersiz workflow devam ettirme türü.")
 
             if (
                 record.max_iterations != request.max_iterations
