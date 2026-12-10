@@ -46,6 +46,7 @@ class OrchestratorResumeTests(TestCase):
         self.orchestrator = Orchestrator()
         self.request = {
             "discovery_run_id": self.discovery_run.pk,
+            "subject_name": "Galata Kulesi",
             "requested_by": "resume-test",
             "max_iterations": 3,
             "include_images": False,
