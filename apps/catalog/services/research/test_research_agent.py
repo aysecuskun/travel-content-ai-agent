@@ -548,6 +548,7 @@ class ResearchAgentTests(TestCase):
             context.exception.__cause__,
             RuntimeError,
         )
+        self.assertIn("RuntimeError: Pipeline failure", str(context.exception))
 
         self.assertEqual(
             self.discovery_run.status,
