@@ -36,7 +36,7 @@ from apps.catalog.services.research.source_evaluator import (
 
 
 RESEARCH_AGENT_NAME = "research_agent"
-RESEARCH_AGENT_VERSION = "0.2.0"
+RESEARCH_AGENT_VERSION = "0.3.0"
 
 
 class ResearchAgentError(Exception):
