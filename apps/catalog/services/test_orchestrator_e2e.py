@@ -1,6 +1,9 @@
 
 import json
+from io import BytesIO
 from unittest.mock import patch
+
+from PIL import Image
 
 from django.test import TestCase
 
@@ -296,6 +299,43 @@ class FakeHTTPSession:
         pass
 
 
+class FakeImageDownloadResponse:
+    """Deterministic streamed image response for the real downloader."""
+
+    status_code = 200
+    is_redirect = False
+
+    def __init__(self, content):
+        self.content = content
+        self.headers = {
+            "Content-Length": str(len(content)),
+            "Content-Type": "image/jpeg",
+        }
+
+    def iter_content(self, chunk_size=65536):
+        for offset in range(0, len(self.content), chunk_size):
+            yield self.content[offset:offset + chunk_size]
+
+    def raise_for_status(self):
+        return None
+
+    def close(self):
+        pass
+
+
+class FakeImageDownloadSession:
+    """Prevents network access while exercising real image validation/storage."""
+
+    def __init__(self, content):
+        self.response = FakeImageDownloadResponse(content)
+
+    def get(self, *args, **kwargs):
+        return self.response
+
+    def close(self):
+        pass
+
+
 class OrchestratorEndToEndTests(TestCase):
     """Exercise the real agent pipeline with controlled external responses."""
 
@@ -329,6 +369,14 @@ class OrchestratorEndToEndTests(TestCase):
 
         fake_tavily = FakeTavilyClient()
         fake_http_session = FakeHTTPSession()
+        image_buffer = BytesIO()
+        Image.new("RGB", (160, 120), color=(120, 150, 180)).save(
+            image_buffer,
+            format="JPEG",
+        )
+        fake_download_session = FakeImageDownloadSession(
+            image_buffer.getvalue()
+        )
 
         with (
             patch(
@@ -345,6 +393,13 @@ class OrchestratorEndToEndTests(TestCase):
                 "apps.catalog.services.images.rights_evidence_collector."
                 "requests.Session",
                 return_value=fake_http_session,
+            ),
+            patch(
+                "apps.catalog.services.images.image_downloader.requests.Session",
+                return_value=fake_download_session,
+            ),
+            patch(
+                "apps.catalog.services.images.image_downloader._validate_public_dns",
             ),
         ):
             result = self.orchestrator.run(
@@ -505,6 +560,35 @@ class OrchestratorEndToEndTests(TestCase):
         self.assertEqual(
             image_candidate.provider_image_id,
             "e2e-galata-image-001",
+        )
+
+        self.assertTrue(
+            image_candidate.image_file,
+            msg="Image Agent görsel dosyasını indirmedi ve kaydetmedi.",
+        )
+        self.assertTrue(
+            image_candidate.image_file.storage.exists(
+                image_candidate.image_file.name
+            ),
+            msg="İndirilen görsel dosyası storage üzerinde bulunamadı.",
+        )
+        self.assertEqual(image_candidate.width, 160)
+        self.assertEqual(image_candidate.height, 120)
+        self.assertEqual(image_candidate.file_format, "jpeg")
+        self.assertTrue(image_candidate.file_hash_sha256)
+
+        image_execution = next(
+            execution
+            for execution in result.agent_results
+            if execution.agent_name == "image_agent"
+        )
+        self.assertEqual(
+            image_execution.output["downloaded_candidates"],
+            1,
+        )
+        self.assertEqual(
+            image_execution.output["download_failed_candidates"],
+            0,
         )
 
         self.assertGreaterEqual(
