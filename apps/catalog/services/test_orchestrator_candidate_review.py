@@ -91,6 +91,7 @@ class OrchestratorCandidateReviewTests(TestCase):
         self,
         *,
         discovery_run,
+        subject_name=None,
         workflow_id,
         iteration,
         agent_results,
