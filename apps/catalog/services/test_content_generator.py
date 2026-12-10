@@ -454,3 +454,34 @@ class ContentGeneratorTests(TestCase):
             result.draft.status,
             ContentDraft.Status.PENDING_REVIEW,
         )
+
+    def test_uncited_section_is_replaced_with_explicit_abstention(self):
+        llm_client = self.create_llm_client()
+        response = json.loads(llm_client.response)
+        response["legends"] = {
+            "text": (
+                "Galata Kulesi hakkında doğrulanmamış bir efsane "
+                "anlatımı; bu iddia kaynakla desteklenmiyor."
+            ),
+            "citations": [],
+        }
+        llm_client.response = json.dumps(response, ensure_ascii=False)
+
+        result = generate_content_draft(
+            discovery_run=self.discovery_run,
+            catalog_item=self.catalog_item,
+            llm_client=llm_client,
+        )
+
+        self.assertEqual(
+            result.draft.legends,
+            (
+                "Mevcut güvenilir kaynaklarda bu bölümde aktarılabilecek "
+                "yeterli doğrulanmış bilgi bulunmamaktadır."
+            ),
+        )
+        self.assertEqual(
+            result.draft.source_references["legends"],
+            [],
+        )
+
