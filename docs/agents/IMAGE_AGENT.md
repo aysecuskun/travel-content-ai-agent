@@ -472,7 +472,7 @@ Bu yaklaşım, kanıt kaynağının izlenebilirliğini korumaya ve değişiklikl
 
 Mevcut Wikimedia metadata extractor bileşeni, toplanan kaynak materyallerinden ilgili bilgileri çıkarır.
 
-**Mevcut extractor sürümü:** `1.0.1`
+**Mevcut extractor sürümü:** `1.3.0`
 
 Çıkarılan bilgiler şunları içerebilir:
 
