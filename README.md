@@ -22,6 +22,16 @@ The initial scope is destination research in Türkiye. The architecture keeps re
 - `publication_allowed` remains `False`; the workflow does not publish automatically.
 - Stale workflow recovery quarantines records for human inspection. It does **not** automatically replay agents. Invoke it only after confirming that the original worker is no longer active.
 
+## License
+
+Copyright 2026 Ayşe Cuşkun.
+
+The original project code and documentation in this repository are licensed under the **Apache License, Version 2.0**. You may use, reproduce, modify, distribute, sublicense, and commercially use the project, subject to the license conditions. When redistributing the project or derivative works, include a copy of the license, mark modified files, and retain applicable original copyright, patent, trademark, and attribution notices.
+
+The Apache License does not grant rights to use the project's name, logos, or branding as trademarks, except as permitted by the license. This license applies to the project's original code and documentation; third-party components, dependencies, and image assets remain subject to their respective licenses and terms.
+
+See [LICENSE](LICENSE) for the full license text and [NOTICE](NOTICE) for attribution information. The authoritative license text is available at https://www.apache.org/licenses/LICENSE-2.0.
+
 ## Requirements
 
 - Python version compatible with the pinned dependencies in `requirements.txt`
