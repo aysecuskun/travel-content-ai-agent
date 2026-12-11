@@ -85,7 +85,7 @@ python manage.py check
 python manage.py makemigrations --check --dry-run
 ```
 
-The pre-audit baseline completed **721 catalog tests on 8 December 2026**. The environment and documentation updates on the current branch were made after that run, so rerun the checks below before treating the updated branch as verified.
+The latest full-suite result reported during development was **789 tests passing on 11 December 2026**. That result predates this documentation-only release-preparation branch. Re-run the full suite and the checks below against the final release candidate; do not treat the earlier result as verification of later changes.
 
 ## Workflow durability
 
@@ -115,6 +115,7 @@ Detailed architecture, agent boundaries, policies, and project status are mainta
 - [Workflow](docs/architecture/WORKFLOW.md)
 - [Orchestrator Agent](docs/agents/ORCHESTRATOR_AGENT.md)
 - [Image rights and security policy](docs/policies/IMAGE_RIGHTS_AND_SECURITY_POLICY.md)
+- [Human review and publication safety policy](docs/policies/HUMAN_REVIEW_AND_PUBLICATION_SAFETY.md)
 - [Project progress](docs/status/PROJECT_PROGRESS.md)
 
 ## Current scope and limitations
