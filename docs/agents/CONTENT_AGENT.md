@@ -10,10 +10,6 @@
 
 # 1. English Documentation
 
-## Quality feedback and revisions
-
-Quality Agent tarafından yönlendirilen düzeltme talimatları Content Generator prompt'una aktarılabilir. Yeniden üretim yeni bir ContentDraft sürümü oluşturur; önceki taslak korunur ve yeni taslak `pending_review` durumunda kalır.
-
 ## 1.1. Purpose
 
 The Content Agent transforms evaluated research material into structured, evidence-based travel content.
@@ -229,8 +225,6 @@ Potential improvements include:
 - Improved multilingual content generation.
 - More granular content quality evaluation.
 - Better handling of conflicting sources.
-- Structured feedback from the Quality Agent.
-- Orchestrator-managed regeneration and correction cycles.
 
 These improvements must preserve source traceability and human approval requirements.
 
@@ -453,7 +447,7 @@ Olası geliştirmeler:
 - Geliştirilmiş çok dilli içerik üretimi.
 - Daha ayrıntılı içerik kalite değerlendirmesi.
 - Çelişen kaynakların daha iyi yönetilmesi.
-- Quality Agent üzerinden yapılandırılmış geri bildirim.
-- Orchestrator tarafından yönetilen yeniden üretim ve düzeltme döngüleri.
+
+Quality Agent geri bildiriminin Content Agent'a yönlendirilmesi ve sınırlı yeniden üretim döngüsü Orchestrator üzerinden uygulanmıştır.
 
 Bu geliştirmeler kaynak izlenebilirliğini ve insan onayı gereksinimini korumalıdır.

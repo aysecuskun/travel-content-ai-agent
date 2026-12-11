@@ -2,6 +2,8 @@
 # Copyright Agent
 
 **Component:** Copyright Agent  
+**Agent Version:** 0.1.0  
+**Policy Version:** 1.0.0  
 **Status:** Implemented  
 **Primary Components:**
 - `apps/catalog/services/copyright_agent.py`
@@ -655,7 +657,7 @@ Olası geliştirmeler:
 - Daha güçlü kaynak geçmişi doğrulaması.
 - Daha ayrıntılı değerlendirme açıklamaları.
 - Quality Agent üzerinden yapılandırılmış geri bildirim.
-- Orchestrator tarafından yönetilen inceleme ve yeniden değerlendirme iş akışları.
+- Daha kapsamlı assessment evidence izlenebilirliği ve denetim raporlaması.
 - Daha iyi denetim ve gözlemlenebilirlik desteği.
 
 Gelecekteki geliştirmeler teknik kanıt değerlendirmesi, insan onayı ve yayın yetkilendirmesi arasındaki ayrımı korumalıdır.

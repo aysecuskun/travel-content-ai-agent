@@ -62,7 +62,7 @@ In this project, agents have specialized responsibilities:
 - Image Agent: image discovery and rights evidence preparation.
 - Copyright Agent: structured copyright risk assessment.
 - Quality Agent: output quality evaluation.
-- Orchestrator Agent: planned workflow coordination.
+- Orchestrator Agent: coordinates the implemented destination workflow, persists checkpoints, applies review gates, and routes bounded Content rework.
 
 An agent does not need to use an LLM for every operation. Deterministic code is often more appropriate for validation and policy enforcement.
 
@@ -99,7 +99,7 @@ In an agent-based system, orchestration may include:
 - Enforcing iteration limits.
 - Managing approval gates.
 
-In this project, Orchestrator Agent is planned to provide these capabilities.
+In this project, the Orchestrator Agent implements workflow sequencing, durable state checkpoints, Candidate Review continuation, bounded Content-only quality rework, and human-review routing. It does not automatically replay interrupted workflows or authorize publication.
 
 Orchestration is different from domain evaluation: the Orchestrator coordinates execution, while specialist agents make domain-specific assessments.
 
@@ -111,7 +111,7 @@ A workflow can include automated operations, agent execution, validation, and hu
 
 In this project, a travel content workflow may involve discovery, research, content generation, image processing, copyright assessment, and quality evaluation.
 
-The complete automated workflow is dependent on the future Orchestrator implementation.
+The implemented destination workflow is coordinated by the Orchestrator. It includes Research, Candidate Review, Content, optional Image and Copyright processing, Quality assessment, and Human Review. This workflow is not a fully autonomous publishing pipeline.
 
 ## 8. Tool Calling
 
@@ -231,7 +231,7 @@ Automated assessments must not silently replace required human decisions.
 
 A Feedback Loop is a process in which evaluation results are used to improve or correct a previous output.
 
-In the planned agent workflow:
+In the implemented destination workflow:
 
 1. A specialist agent produces an output.
 2. The Quality Agent evaluates the result.
@@ -616,7 +616,7 @@ Otomatik değerlendirmeler, gerekli insan kararlarının sessizce yerini almamal
 
 Geri bildirim döngüsü, değerlendirme sonuçlarının önceki bir çıktıyı geliştirmek veya düzeltmek için kullanıldığı süreçtir.
 
-Planlanan ajan iş akışında:
+Uygulanan destinasyon iş akışında:
 
 1. Uzman ajan bir çıktı üretir.
 2. Quality Agent sonucu değerlendirir.

@@ -2,7 +2,7 @@
 # Image Agent
 
 **Component:** Image Agent  
-**Version:** 0.2.0  
+**Version:** 0.2.1  
 **Status:** Implemented  
 **Primary Service:** `apps/catalog/services/images/image_agent.py`  
 **Initial Provider:** Wikimedia Commons
@@ -138,7 +138,7 @@ This helps preserve evidence provenance and detect changes or inconsistencies.
 
 The current Wikimedia metadata extraction component extracts relevant information from collected source material.
 
-**Current extractor version:** `1.0.1`
+**Current extractor version:** `1.3.0`
 
 Extracted information may include:
 
@@ -472,7 +472,7 @@ Bu yaklaşım, kanıt kaynağının izlenebilirliğini korumaya ve değişiklikl
 
 Mevcut Wikimedia metadata extractor bileşeni, toplanan kaynak materyallerinden ilgili bilgileri çıkarır.
 
-**Mevcut extractor sürümü:** `1.0.1`
+**Mevcut extractor sürümü:** `1.3.0`
 
 Çıkarılan bilgiler şunları içerebilir:
 
