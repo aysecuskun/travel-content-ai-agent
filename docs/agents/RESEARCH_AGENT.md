@@ -3,8 +3,8 @@
 
 **Project:** Travel Content AI Agent  
 **Document Version:** 1.2.0  
-**Agent Version:** 0.2.0  
-**Last Updated:** 2026-12-08  
+**Agent Version:** 0.4.0  
+**Last Updated:** 2026-12-11  
 **Status:** Implemented
 
 ---
