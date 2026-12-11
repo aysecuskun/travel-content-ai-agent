@@ -52,7 +52,8 @@ docs/
 │   └── AI_GLOSSARY.md
 │
 ├── policies/
-│   └── IMAGE_RIGHTS_AND_SECURITY_POLICY.md
+│   ├── IMAGE_RIGHTS_AND_SECURITY_POLICY.md
+│   └── HUMAN_REVIEW_AND_PUBLICATION_SAFETY.md
 │
 └── status/
     └── PROJECT_PROGRESS.md
@@ -247,6 +248,7 @@ Discovery Module bağımsız bir ajan değil, destekleyici bir modüldür.
 |---|---|
 | [AI Glossary](concepts/AI_GLOSSARY.md) | Yapay zekâ, ajan mimarisi, değerlendirme ve yazılım mühendisliği kavramlarının açıklamaları |
 | [Görsel Hakları ve Güvenlik Politikası](policies/IMAGE_RIGHTS_AND_SECURITY_POLICY.md) | Görsel kanıtları, hak doğrulama, bütünlük, güvenlik ve inceleme ilkeleri |
+| [İnsan İncelemesi ve Yayın Güvenliği](policies/HUMAN_REVIEW_AND_PUBLICATION_SAFETY.md) | İnsan onay kapıları, inceleme bekleyen taslaklar ve otomatik yayın yasağı |
 
 ## 7. Proje Durumu
 
