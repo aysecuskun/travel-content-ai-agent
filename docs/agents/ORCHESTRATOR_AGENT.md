@@ -1,9 +1,9 @@
 # Orchestrator Agent
 
 **Document Version:** 1.2.0  
-**Agent Version:** 0.6.0  
+**Agent Version:** 0.9.0  
 **Status:** Implemented — durable checkpoints, unexpected-error quarantine, stale-workflow recovery, Candidate Review continuation and bounded Content REWORK  
-**Last Updated:** 2026-12-09
+**Last Updated:** 2026-12-11
 
 ---
 
