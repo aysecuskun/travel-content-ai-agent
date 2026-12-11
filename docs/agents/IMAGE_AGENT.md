@@ -2,7 +2,7 @@
 # Image Agent
 
 **Component:** Image Agent  
-**Version:** 0.2.0  
+**Version:** 0.2.1  
 **Status:** Implemented  
 **Primary Service:** `apps/catalog/services/images/image_agent.py`  
 **Initial Provider:** Wikimedia Commons
