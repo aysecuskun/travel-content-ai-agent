@@ -442,3 +442,352 @@ class WikimediaMetadataExtractorTests(SimpleTestCase):
             "creation_date",
             result["claims"]["missing_fields"],
         )
+
+    def _build_sdc_html(self, statements):
+        import json
+
+        payload = {
+            "entities": {
+                "M123": {
+                    "claims": {
+                        "P2093": statements,
+                    },
+                },
+            },
+        }
+
+        return f"""
+        <html>
+        <head>
+            <script type="application/json" id="wikibase-data">
+                {json.dumps(payload)}
+            </script>
+        </head>
+        <body></body>
+        </html>
+        """
+
+    def _creator_statement(self, name, profile_url=None):
+        statement = {
+            "mainsnak": {
+                "snaktype": "value",
+                "property": "P2093",
+                "datavalue": {
+                    "value": name,
+                    "type": "string",
+                },
+            },
+        }
+
+        if profile_url:
+            statement["qualifiers"] = {
+                "P2699": [
+                    {
+                        "datavalue": {
+                            "value": profile_url,
+                            "type": "string",
+                        },
+                    },
+                ],
+            }
+
+        return statement
+
+    def test_extracts_creator_from_sdc_p2093(self):
+        html = self._build_sdc_html([
+            self._creator_statement("Vadim Zhivotovsky"),
+        ])
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["creators"],
+            [{
+                "name_or_credit": "Vadim Zhivotovsky",
+                "links": [],
+            }],
+        )
+
+    def test_sdc_creator_is_merged_with_html_creator(self):
+        html = self._build_sdc_html([
+            self._creator_statement("Example Photographer"),
+        ]).replace(
+            "<body>",
+            """
+            <body>
+            <div class="fileinfotpl_artist">
+                Example Photographer
+            </div>
+            """,
+        )
+
+        result = extract_wikimedia_metadata(html)
+
+        creators = result["claims"]["creators"]
+
+        matching = [
+            creator
+            for creator in creators
+            if creator["name_or_credit"] == "Example Photographer"
+        ]
+
+        self.assertEqual(len(matching), 1)
+
+    def test_untrusted_sdc_profile_url_is_not_returned(self):
+        html = self._build_sdc_html([
+            self._creator_statement(
+                "Vadim Zhivotovsky",
+                "https://evil.example/profile",
+            ),
+        ])
+
+        result = extract_wikimedia_metadata(html)
+
+        creator = result["claims"]["creators"][0]
+
+        self.assertEqual(
+            creator["name_or_credit"],
+            "Vadim Zhivotovsky",
+        )
+
+        self.assertEqual(creator["links"], [])
+
+    def test_trusted_sdc_profile_url_is_returned(self):
+        html = self._build_sdc_html([
+            self._creator_statement(
+                "Example Photographer",
+                "https://commons.wikimedia.org/wiki/User:Example",
+            ),
+        ])
+
+        result = extract_wikimedia_metadata(html)
+
+        creator = result["claims"]["creators"][0]
+
+        self.assertEqual(
+            creator["links"],
+            [{
+                "label": "Example Photographer",
+                "url": "https://commons.wikimedia.org/wiki/User:Example",
+            }],
+        )
+
+    def test_multiple_sdc_creators_are_extracted(self):
+        html = self._build_sdc_html([
+            self._creator_statement("Creator One"),
+            self._creator_statement("Creator Two"),
+        ])
+
+        result = extract_wikimedia_metadata(html)
+
+        names = [
+            creator["name_or_credit"]
+            for creator in result["claims"]["creators"]
+        ]
+
+        self.assertEqual(
+            names,
+            ["Creator One", "Creator Two"],
+        )
+
+    def test_sdc_does_not_claim_legal_ownership(self):
+        html = self._build_sdc_html([
+            self._creator_statement("Vadim Zhivotovsky"),
+        ])
+
+        result = extract_wikimedia_metadata(html)
+
+        claims = result["claims"]
+
+        self.assertFalse(claims["legal_ownership_verified"])
+        self.assertFalse(claims["license_validity_verified"])
+        self.assertFalse(claims["publication_approved"])
+
+    def test_malformed_sdc_json_does_not_break_extraction(self):
+        html = """
+        <html>
+        <body>
+            <script type="application/json">
+                {"entities": {"M123": {"claims":
+            </script>
+            <div class="fileinfotpl_artist">
+                Existing HTML Creator
+            </div>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["creators"][0]["name_or_credit"],
+            "Existing HTML Creator",
+        )
+
+    # Regression tests for current Wikimedia Commons RLCONF / wbEntity SDC.
+
+    def _build_rlconf_sdc_html(self, creator_name, profile_url=None):
+        import json
+
+        qualifiers = {
+            "P3831": [
+                {
+                    "datavalue": {
+                        "value": {
+                            "id": "Q33231",
+                        },
+                        "type": "wikibase-entityid",
+                    },
+                },
+            ],
+            "P2093": [
+                {
+                    "datavalue": {
+                        "value": creator_name,
+                        "type": "string",
+                    },
+                },
+            ],
+        }
+
+        if profile_url:
+            qualifiers["P2699"] = [
+                {
+                    "datavalue": {
+                        "value": profile_url,
+                        "type": "string",
+                    },
+                },
+            ]
+
+        payload = {
+            "wbEntity": {
+                "type": "mediainfo",
+                "id": "M50994082",
+                "statements": {
+                    "P170": [
+                        {
+                            "mainsnak": {
+                                "snaktype": "somevalue",
+                                "property": "P170",
+                            },
+                            "qualifiers": qualifiers,
+                            "qualifiers-order": [
+                                "P3831",
+                                "P2093",
+                                "P2699",
+                            ],
+                        },
+                    ],
+                },
+            },
+        }
+
+        return f"""
+        <html>
+        <head>
+            <script>
+                (function() {{ }})();
+                RLCONF={json.dumps(payload)};
+            </script>
+        </head>
+        <body></body>
+        </html>
+        """
+
+    def test_extracts_creator_from_real_wikimedia_rlconf_structure(self):
+        html = self._build_rlconf_sdc_html(
+            "Vadim Zhivotovsky",
+        )
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["creators"],
+            [{
+                "name_or_credit": "Vadim Zhivotovsky",
+                "links": [],
+            }],
+        )
+
+    def test_rlconf_creator_profile_url_must_pass_allowlist(self):
+        html = self._build_rlconf_sdc_html(
+            "Vadim Zhivotovsky",
+            "https://web.archive.org/web/20161012121010/"
+            "http://www.panoramio.com/user/45852",
+        )
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["creators"],
+            [{
+                "name_or_credit": "Vadim Zhivotovsky",
+                "links": [],
+            }],
+        )
+
+    def test_rlconf_trusted_creator_profile_url_is_returned(self):
+        html = self._build_rlconf_sdc_html(
+            "Example Photographer",
+            "https://commons.wikimedia.org/wiki/User:Example",
+        )
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["creators"],
+            [{
+                "name_or_credit": "Example Photographer",
+                "links": [{
+                    "label": "Example Photographer",
+                    "url": (
+                        "https://commons.wikimedia.org/wiki/User:Example"
+                    ),
+                }],
+            }],
+        )
+
+    def test_rlconf_creator_is_merged_with_html_creator(self):
+        html = self._build_rlconf_sdc_html(
+            "Example Photographer",
+        ).replace(
+            "<body>",
+            """
+            <body>
+            <div class="fileinfotpl_artist">
+                Example Photographer
+            </div>
+            """,
+        )
+
+        result = extract_wikimedia_metadata(html)
+
+        matching = [
+            creator
+            for creator in result["claims"]["creators"]
+            if creator["name_or_credit"] == "Example Photographer"
+        ]
+
+        self.assertEqual(len(matching), 1)
+
+    def test_malformed_rlconf_does_not_break_extraction(self):
+        html = """
+        <html>
+        <body>
+            <script>
+                RLCONF={"wbEntity": {
+            </script>
+            <div class="fileinfotpl_artist">
+                Existing HTML Creator
+            </div>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["creators"][0]["name_or_credit"],
+            "Existing HTML Creator",
+        )

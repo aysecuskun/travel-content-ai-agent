@@ -1,11 +1,13 @@
 
-"""Extract structured rights metadata from Wikimedia Commons file pages.
+"""
+Extract structured rights metadata from Wikimedia Commons file pages.
 
 This module parses already-collected HTML. It does not make network
 requests, determine legal ownership, validate license compatibility,
 or approve image candidates.
 """
 
+import json
 import re
 from datetime import date, datetime
 from html import unescape
@@ -14,7 +16,7 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 
 
 EXTRACTOR_NAME = "wikimedia_metadata_extractor"
-EXTRACTOR_VERSION = "1.1.0"
+EXTRACTOR_VERSION = "1.3.0"
 
 COMMONS_BASE_URL = "https://commons.wikimedia.org"
 
@@ -207,7 +209,6 @@ def _is_plausible_creation_date(value):
         flags=re.IGNORECASE,
     )
 
-    # ISO year, year-month, date, or datetime.
     iso_match = re.fullmatch(
         r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:[T ](.+))?",
         normalized,
@@ -242,7 +243,6 @@ def _is_plausible_creation_date(value):
 
         return True
 
-    # Common human-readable Commons date formats.
     formats = (
         "%d %B %Y",
         "%d %b %Y",
@@ -432,7 +432,6 @@ def _extract_file_information(root):
 
     result = {}
 
-    # Class-based fields. For dates, prefer a machine-readable <time> value.
     for element in root.descendants():
         for class_name, field_name in FILE_FIELD_CLASSES.items():
             if class_name not in element.classes:
@@ -450,7 +449,6 @@ def _extract_file_information(root):
             if value:
                 result[field_name] = value
 
-    # Table-ID fallback for layouts that do not use the legacy classes.
     for field_id, field_name in FILE_FIELD_IDS.items():
         if field_name in result:
             continue
@@ -651,6 +649,300 @@ def _extract_license_template_fields(root):
         "declaration_text": "",
         "terms_text": "",
     }
+
+
+def _walk_json_dicts(value):
+    """Yield dictionaries recursively from decoded JSON data."""
+
+    if isinstance(value, dict):
+        yield value
+
+        for child in value.values():
+            yield from _walk_json_dicts(child)
+
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_json_dicts(child)
+
+
+def _decode_embedded_json(value):
+    """Decode JSON documents embedded in supported Wikimedia JS wrappers."""
+
+    if not isinstance(value, str):
+        return []
+
+    value = value.strip()
+
+    if not value:
+        return []
+
+    try:
+        return [json.loads(value)]
+    except (json.JSONDecodeError, ValueError):
+        pass
+
+    markers = (
+        "mw.config.set(",
+        "mw.config.values =",
+    )
+
+    decoder = json.JSONDecoder()
+    decoded = []
+    marker_positions = []
+
+    for marker in markers:
+        start = 0
+
+        while True:
+            position = value.find(marker, start)
+
+            if position < 0:
+                break
+
+            object_start = value.find(
+                "{",
+                position + len(marker),
+            )
+
+            if object_start >= 0:
+                marker_positions.append(object_start)
+
+            start = position + len(marker)
+
+    # Wikimedia Commons may embed MediaInfo in RLCONF={...}.
+    for match in re.finditer(r"\bRLCONF\s*=", value):
+        object_start = value.find("{", match.end())
+
+        if object_start >= 0:
+            marker_positions.append(object_start)
+
+    for object_start in sorted(set(marker_positions)):
+        try:
+            payload, _ = decoder.raw_decode(value[object_start:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+
+        if isinstance(payload, (dict, list)):
+            decoded.append(payload)
+
+    return decoded
+
+
+def _extract_embedded_json(root):
+    """Read JSON payloads from script elements and JSON-bearing attributes."""
+
+    payloads = []
+
+    for element in root.descendants():
+        if element.tag == "script":
+            script_type = (
+                element.attrs.get("type", "")
+                .split(";")[0]
+                .strip()
+                .lower()
+            )
+
+            script_text = "".join(element.text_parts).strip()
+
+            contains_supported_wrapper = (
+                "mw.config.set(" in script_text
+                or "mw.config.values =" in script_text
+                or re.search(r"\bRLCONF\s*=", script_text) is not None
+            )
+
+            if (
+                script_type in {
+                    "application/json",
+                    "application/ld+json",
+                }
+                or contains_supported_wrapper
+            ):
+                payloads.extend(
+                    _decode_embedded_json(script_text)
+                )
+
+        for attribute_value in element.attrs.values():
+            if not isinstance(attribute_value, str):
+                continue
+
+            candidate = attribute_value.strip()
+
+            if candidate.startswith(("{", "[")):
+                payloads.extend(
+                    _decode_embedded_json(candidate)
+                )
+
+    return payloads
+
+
+def _extract_sdc_creator_records(root):
+    """Extract creator-name observations from Wikimedia SDC statements.
+
+    Supports:
+    - Legacy claims.P2093 statements.
+    - MediaInfo wbEntity.statements.P170 qualifiers.P2093.
+
+    P2699 profile URLs are retained only when allowed by the existing
+    URL validation policy.
+
+    These values are source observations, not proof of ownership.
+    """
+
+    creators = []
+
+    def extract_profile_links(qualifiers, creator_name):
+        links = []
+
+        if not isinstance(qualifiers, dict):
+            return links
+
+        profile_statements = qualifiers.get("P2699", [])
+
+        if not isinstance(profile_statements, list):
+            return links
+
+        for profile_statement in profile_statements:
+            if not isinstance(profile_statement, dict):
+                continue
+
+            profile_datavalue = profile_statement.get(
+                "datavalue",
+                {},
+            )
+
+            if not isinstance(profile_datavalue, dict):
+                continue
+
+            profile_url = _normalize_creator_profile_url(
+                profile_datavalue.get("value")
+            )
+
+            if not profile_url:
+                continue
+
+            link = {
+                "label": creator_name,
+                "url": profile_url,
+            }
+
+            if link not in links:
+                links.append(link)
+
+        return links
+
+    def add_creator(datavalue, qualifiers=None):
+        if not isinstance(datavalue, dict):
+            return
+
+        creator_name = _clean_text(
+            datavalue.get("value")
+        )
+
+        if not creator_name:
+            return
+
+        creators.append({
+            "name_or_credit": creator_name,
+            "links": extract_profile_links(
+                qualifiers,
+                creator_name,
+            ),
+        })
+
+    for payload in _extract_embedded_json(root):
+        for item in _walk_json_dicts(payload):
+
+            # Legacy Wikibase claims representation.
+            claims = item.get("claims")
+
+            if isinstance(claims, dict):
+                legacy_statements = claims.get("P2093", [])
+
+                if isinstance(legacy_statements, list):
+                    for statement in legacy_statements:
+                        if not isinstance(statement, dict):
+                            continue
+
+                        mainsnak = statement.get("mainsnak", {})
+
+                        if not isinstance(mainsnak, dict):
+                            continue
+
+                        add_creator(
+                            mainsnak.get("datavalue"),
+                            statement.get("qualifiers"),
+                        )
+
+            # Current Wikimedia MediaInfo representation.
+            statements = item.get("statements")
+
+            if not isinstance(statements, dict):
+                continue
+
+            creator_statements = statements.get("P170", [])
+
+            if not isinstance(creator_statements, list):
+                continue
+
+            for statement in creator_statements:
+                if not isinstance(statement, dict):
+                    continue
+
+                qualifiers = statement.get("qualifiers", {})
+
+                if not isinstance(qualifiers, dict):
+                    continue
+
+                name_statements = qualifiers.get("P2093", [])
+
+                if not isinstance(name_statements, list):
+                    continue
+
+                for name_statement in name_statements:
+                    if not isinstance(name_statement, dict):
+                        continue
+
+                    add_creator(
+                        name_statement.get("datavalue"),
+                        qualifiers,
+                    )
+
+    return _merge_creator_records(creators)
+
+
+def _merge_creator_records(*creator_groups):
+    """Merge creator observations by normalized creator name."""
+
+    merged = {}
+    order = []
+
+    for group in creator_groups:
+        for creator in group:
+            name = _clean_text(
+                creator.get("name_or_credit")
+            )
+
+            if not name:
+                continue
+
+            identity = name.casefold()
+
+            if identity not in merged:
+                merged[identity] = {
+                    "name_or_credit": name,
+                    "links": [],
+                }
+                order.append(identity)
+
+            for link in creator.get("links", []):
+                if (
+                    isinstance(link, dict)
+                    and link.get("url")
+                    and link not in merged[identity]["links"]
+                ):
+                    merged[identity]["links"].append(link)
+
+    return [merged[key] for key in order]
 
 
 def _extract_creator_links(root, file_information=None):
@@ -894,9 +1186,16 @@ def extract_wikimedia_metadata(content_snapshot):
         if fallback_license:
             licenses.append(fallback_license)
 
-    creators = _extract_creator_links(
+    html_creators = _extract_creator_links(
         root,
         file_information=file_fields,
+    )
+
+    sdc_creators = _extract_sdc_creator_records(root)
+
+    creators = _merge_creator_records(
+        html_creators,
+        sdc_creators,
     )
 
     media_url = _extract_media_url(root)
