@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
-from pydantic import ValidationError
 
 from apps.catalog.models import CatalogItem, ContentDraft, DiscoveryRun
 from apps.catalog.services.content_agent import (
@@ -43,6 +42,13 @@ class ContentAgentTests(SimpleTestCase):
             message="Taslak oluşturuldu.",
         )
 
+        evidence_patcher = patch(
+            "apps.catalog.services.content_agent."
+            "ensure_approved_candidate_review_evidence"
+        )
+        self.mock_ensure_evidence = evidence_patcher.start()
+        self.addCleanup(evidence_patcher.stop)
+
     @patch(
         "apps.catalog.services.content_agent.generate_content_draft"
     )
@@ -54,6 +60,9 @@ class ContentAgentTests(SimpleTestCase):
             self.catalog_item,
         )
 
+        self.mock_ensure_evidence.assert_called_once_with(
+            discovery_run=self.discovery_run,
+        )
         mock_generate.assert_called_once_with(
             discovery_run=self.discovery_run,
             catalog_item=self.catalog_item,
@@ -64,6 +73,36 @@ class ContentAgentTests(SimpleTestCase):
         self.assertEqual(result.draft_id, 100)
         self.assertEqual(result.used_source_ids, [1, 2])
         self.assertEqual(result.skipped_source_count, 1)
+
+    @patch(
+        "apps.catalog.services.content_agent.generate_content_draft"
+    )
+    def test_approved_review_evidence_is_prepared_before_generation(
+        self,
+        mock_generate,
+    ):
+        mock_generate.return_value = self.generation_result
+        call_order = []
+
+        self.mock_ensure_evidence.side_effect = (
+            lambda **kwargs: call_order.append("evidence")
+        )
+        mock_generate.side_effect = (
+            lambda **kwargs: (
+                call_order.append("generation")
+                or self.generation_result
+            )
+        )
+
+        ContentAgent().generate_content(
+            self.discovery_run,
+            self.catalog_item,
+        )
+
+        self.assertEqual(
+            call_order,
+            ["evidence", "generation"],
+        )
 
     @patch(
         "apps.catalog.services.content_agent.generate_content_draft"

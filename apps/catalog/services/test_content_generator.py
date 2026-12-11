@@ -175,6 +175,11 @@ class ContentGeneratorTests(TestCase):
                         "quote": (
                             "Galata Kulesi İstanbul'un tarihî ve kültürel "
                             "mirası açısından önemli bir yapıdır."
+                            if source_2.pk != source_1.pk
+                            else (
+                                "Kule uzun yıllardır şehrin önemli "
+                                "simgelerinden biri olarak bilinmektedir."
+                            )
                         ),
                     }
                 ],
@@ -378,7 +383,7 @@ class ContentGeneratorTests(TestCase):
         llm_client.generate_json.assert_not_called()
         self.assertEqual(ContentDraft.objects.count(), 0)
 
-    def test_insufficient_number_of_linked_sources_prevents_llm_call(self):
+    def test_single_reliable_linked_source_is_sufficient_for_generation(self):
         DiscoveryEvidence.objects.filter(
             discovery_run=self.discovery_run,
             catalog_item=self.catalog_item,
@@ -386,17 +391,33 @@ class ContentGeneratorTests(TestCase):
             source_result=self.source_1,
         ).delete()
 
-        llm_client = Mock()
-
-        with self.assertRaises(ContentGenerationError):
-            generate_content_draft(
-                discovery_run=self.discovery_run,
-                catalog_item=self.catalog_item,
-                llm_client=llm_client,
+        llm_client = FakeLLMClient(
+            self.create_valid_response(
+                self.source_1,
+                self.source_1,
             )
+        )
 
-        llm_client.generate_json.assert_not_called()
-        self.assertEqual(ContentDraft.objects.count(), 0)
+        result = generate_content_draft(
+            discovery_run=self.discovery_run,
+            catalog_item=self.catalog_item,
+            llm_client=llm_client,
+        )
+
+        self.assertIsInstance(result.draft, ContentDraft)
+        self.assertEqual(
+            result.draft.status,
+            ContentDraft.Status.PENDING_REVIEW,
+        )
+        self.assertEqual(
+            result.used_source_ids,
+            [self.source_1.pk],
+        )
+        self.assertEqual(len(llm_client.calls), 1)
+
+        user_prompt = llm_client.calls[0]["user_prompt"]
+        self.assertIn(self.source_1.source_title, user_prompt)
+        self.assertNotIn(self.source_2.source_title, user_prompt)
 
     def test_unsaved_catalog_item_is_rejected(self):
         unsaved_item = CatalogItem(

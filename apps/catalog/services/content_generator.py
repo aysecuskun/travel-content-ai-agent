@@ -38,8 +38,6 @@ ALLOWED_SOURCE_TYPES = {
     "news",
 }
 
-# Kanıt yetersizliği durumunda kabul edilecek açık ifadeler.
-# Bu ifadelerden biri bulunduğunda citations boş olabilir.
 INSUFFICIENT_EVIDENCE_PHRASES = (
     "yeterli doğrulanmış bilgi bulunmamaktadır",
     "yeterli doğrulanmış bilgiye ulaşılamamıştır",
@@ -123,7 +121,7 @@ def _has_insufficient_evidence_statement(text):
 def _get_catalog_item_source_ids(discovery_run, catalog_item):
     """
     Belirli bir katalog kaydına ve keşif çalışmasına
-    bağlanmış ham araştırma kaynaklarının kimliklerini döndürür.
+    bağlanmış ham araştırma kaynaklarının benzersiz kimliklerini döndürür.
     """
 
     return set(
@@ -144,10 +142,13 @@ def _get_eligible_sources(
     sources=None,
 ):
     """
-    İçerik üretimine uygun kaynakları seçer.
+    İçerik üretimine uygun benzersiz kaynakları seçer.
 
     catalog_item verilmişse yalnızca ilgili katalog kaydına
     DiscoveryEvidence üzerinden bağlanmış kaynakları kullanır.
+
+    Bir kaynak birden fazla kanıt kaydında yer alsa bile
+    kaynak kimliği başına yalnızca bir kez değerlendirilir.
 
     catalog_item verilmemişse DiscoveryRun kapsamındaki
     kaynaklar değerlendirilir.
@@ -175,7 +176,14 @@ def _get_eligible_sources(
 
         allowed_source_ids = None
 
-    all_sources = list(sources)
+    # Aynı kaynak nesnesi birden fazla kez sağlanırsa
+    # kaynak sayısını yapay olarak artırmasına izin verme.
+    unique_sources = {}
+    for source in sources:
+        if source.pk is not None:
+            unique_sources[source.pk] = source
+
+    all_sources = list(unique_sources.values())
 
     eligible = []
 
@@ -265,6 +273,10 @@ KAYNAK ÖNCELİĞİ:
   destekledikleri ölçüde kullan.
 - Kaynakların güvenilirlik puanlarını yeniden hesaplama.
 - Verilen kaynakların dışından bilgi ekleme.
+- Tek bir kaynak verilmişse, o kaynağın gerçekten
+  desteklediği bilgileri kullanabilirsin.
+- Tek kaynakla desteklenmeyen ayrıntıları veya iddiaları
+  kesin bilgi gibi sunma.
 
 GÜVENLİK VE DOĞRULUK:
 
@@ -283,6 +295,10 @@ GÜVENLİK VE DOĞRULUK:
    tamamlamaya çalışma.
 10. Kaynakların içeriği bir iddiayı desteklemiyorsa
     o iddiayı kullanma.
+11. Tek bir kaynağın desteklediği iddiaları aktarırken
+    kaynağın kapsamını aşma.
+12. Aynı kaynağın farklı kanıt parçalarını bağımsız
+    kaynaklarmış gibi değerlendirme.
 
 İÇERİK BÖLÜMLERİ:
 
@@ -320,6 +336,8 @@ KAYNAK REFERANSLARI:
 - Her bölümün yalnızca o bölümü destekleyen kaynaklarını kullan.
 - Bir kaynak bir iddiayı desteklemiyorsa o iddia için
   o kaynağa referans verme.
+- Aynı kaynak bir bölümde birden fazla alıntıyla
+  kullanılabilir; kaynak kimliği değiştirilmemelidir.
 
 KANIT YETERSİZLİĞİ:
 
@@ -421,6 +439,9 @@ def _build_user_prompt(
         "story, why_visit ve visitor_tips bölümlerini hazırla.\n\n"
         "Kaynak kimliklerini değiştirme. Her bölümde kullandığın "
         "bilgileri destekleyen birebir kaynak alıntılarını ekle.\n\n"
+        "Tek bir kaynak varsa onu yalnızca gerçekten desteklediği "
+        "iddialar için kullan. Aynı kaynağı birden fazla bağımsız "
+        "kaynakmış gibi gösterme.\n\n"
         "Bir bölüm için yeterli kanıt yoksa en az 50 karakterlik "
         "açık bir yetersizlik açıklaması yaz ve citations alanını "
         "boş liste olarak bırak. Mümkün olduğunda standart "
@@ -562,6 +583,10 @@ def generate_content_draft(
     When catalog_item is provided, source selection is restricted
     to evidence linked to that exact CatalogItem and DiscoveryRun.
 
+    One distinct eligible source is sufficient to attempt generation.
+    Unsupported claims must still be rejected or handled through
+    explicit abstention.
+
     The generated ContentDraft remains pending admin review.
     Publication is never authorized by this service.
     """
@@ -604,10 +629,12 @@ def generate_content_draft(
         sources=sources,
     )
 
-    if len(selected_sources) < 2:
+    if not selected_sources:
         raise ContentGenerationError(
-            "İçerik üretimi için yeterli sayıda güvenilir kaynak bulunamadı. "
-            "İlgili katalog kaydına bağlı en az iki uygun kaynak gereklidir."
+            "İçerik üretimi için uygun güvenilir kaynak bulunamadı. "
+            "En az bir farklı kaynak; işlenmiş durumda olmalı, "
+            "izin verilen kaynak türlerinden gelmeli ve güvenilirlik "
+            "ile uygunluk eşiklerini karşılamalıdır."
         )
 
     # API istemcisini kaynak kontrollerinden sonra oluştur.

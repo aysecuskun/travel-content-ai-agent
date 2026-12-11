@@ -9,6 +9,9 @@ evidence validation, model interaction or draft persistence.
 from dataclasses import dataclass
 
 from apps.catalog.models import CatalogItem, ContentDraft, DiscoveryRun
+from apps.catalog.services.candidate_review_service import (
+    ensure_approved_candidate_review_evidence,
+)
 from apps.catalog.services.content_generator import (
     ContentGenerationError,
     generate_content_draft,
@@ -78,6 +81,12 @@ class ContentAgent:
             )
 
         try:
+            # Approved candidate snapshots must be materialized as
+            # DiscoveryEvidence before the Content Generator selects sources.
+            ensure_approved_candidate_review_evidence(
+                discovery_run=discovery_run,
+            )
+
             generation_kwargs = {
                 "discovery_run": discovery_run,
                 "catalog_item": catalog_item,
@@ -95,7 +104,8 @@ class ContentAgent:
 
         except Exception as exc:
             raise ContentAgentError(
-                "Content Generator beklenmeyen bir hata verdi."
+                "Content Agent kanıt hazırlığı veya Content Generator "
+                "işlemi sırasında beklenmeyen bir hata verdi."
             ) from exc
 
         if result.draft is None or result.draft.pk is None:

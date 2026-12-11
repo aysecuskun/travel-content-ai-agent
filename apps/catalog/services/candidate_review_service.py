@@ -212,6 +212,49 @@ def _persist_snapshot_evidence(review):
 
     return created_count
 
+@transaction.atomic
+def ensure_approved_candidate_review_evidence(*, discovery_run):
+    """
+    Materialize evidence for already-approved candidate reviews.
+
+    This also repairs approved reviews whose status was changed directly
+    without going through approve_candidate_review().
+    Existing evidence is not duplicated.
+    """
+
+    from apps.catalog.models import DiscoveryRun
+
+    if not isinstance(discovery_run, DiscoveryRun):
+        raise TypeError(
+            "discovery_run bir DiscoveryRun nesnesi olmalıdır."
+        )
+
+    if not discovery_run.pk:
+        raise ValidationError(
+            "Kaydedilmemiş bir DiscoveryRun kullanılamaz."
+        )
+
+    reviews = (
+        DiscoveryCandidateReview.objects
+        .select_for_update()
+        .select_related(
+            "discovery_run",
+            "matched_catalog_item",
+        )
+        .filter(
+            discovery_run=discovery_run,
+            status=DiscoveryCandidateReview.Status.APPROVED,
+        )
+        .order_by("pk")
+    )
+
+    created_count = 0
+
+    for review in reviews:
+        created_count += _persist_snapshot_evidence(review)
+
+    return created_count
+
 
 @transaction.atomic
 def approve_candidate_review(*, review, review_note=""):

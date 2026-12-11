@@ -1,4 +1,3 @@
-
 """Safely download and store Wikimedia image candidates."""
 
 import hashlib
@@ -27,6 +26,11 @@ ALLOWED_FORMATS = {
     "PNG": "png",
     "WEBP": "webp",
 }
+
+USER_AGENT = (
+    "TravelContentAIAgent/0.1 "
+    "(https://github.com/aysecuskun/travel-content-ai-agent)"
+)
 
 MAX_DOWNLOAD_BYTES = 15 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
@@ -116,6 +120,7 @@ def _request_image(session, initial_url):
         try:
             response = session.get(
                 current_url,
+                headers={"User-Agent": USER_AGENT},
                 stream=True,
                 timeout=REQUEST_TIMEOUT,
                 allow_redirects=False,
@@ -140,16 +145,18 @@ def _request_image(session, initial_url):
         try:
             response.raise_for_status()
         except requests.RequestException as exc:
+            status_code = getattr(response, "status_code", None)
             response.close()
-            raise ImageDownloadError(
-                "Görsel sunucusu HTTP hatası döndürdü."
-            ) from exc
 
-        if response.status_code != 200:
-            response.close()
-            raise ImageDownloadError(
-                "Görsel sunucusu beklenmeyen bir HTTP yanıtı döndürdü."
-            )
+            message = "Görsel sunucusu HTTP hatası döndürdü."
+
+            if status_code is not None:
+                message = (
+                    f"Görsel sunucusu HTTP hatası döndürdü "
+                    f"(HTTP {status_code})."
+                )
+
+            raise ImageDownloadError(message) from exc
 
         return response
 

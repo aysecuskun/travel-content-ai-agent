@@ -4,6 +4,7 @@ import socket
 from io import BytesIO
 from unittest.mock import Mock, patch
 
+import requests
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from PIL import Image
@@ -20,58 +21,6 @@ from apps.catalog.services.images.image_downloader import (
 
 
 class WikimediaImageDownloaderTests(TestCase):
-      
-    @patch(
-        "apps.catalog.services.images.image_downloader._validate_public_dns"
-    )
-    def test_image_url_change_during_download_prevents_file_storage(
-        self,
-        mock_dns,
-    ):
-        content = self.make_image()
-        response = self.make_response(content)
-
-        changed_url = (
-            "https://upload.wikimedia.org/changed-example.jpg"
-        )
-
-        session = Mock()
-
-        def update_url_and_return_response(*args, **kwargs):
-            # Ağ isteği devam ederken başka bir işlem URL'yi değiştiriyor.
-            ImageCandidate.objects.filter(
-                pk=self.candidate.pk
-            ).update(image_url=changed_url)
-
-            return response
-
-        session.get.side_effect = update_url_and_return_response
-
-        with self.assertRaisesMessage(
-            ImageDownloadError,
-            "Görsel indirilirken kaynak URL değişti.",
-        ):
-            download_wikimedia_image(
-                self.candidate,
-                session=session,
-            )
-
-        self.candidate.refresh_from_db()
-
-        # Yeni URL korunmalı.
-        self.assertEqual(
-            self.candidate.image_url,
-            changed_url,
-        )
-
-        # Eski URL'den indirilen dosya kaydedilmemeli.
-        self.assertFalse(self.candidate.image_file)
-        self.assertIsNone(self.candidate.width)
-        self.assertIsNone(self.candidate.height)
-        self.assertEqual(self.candidate.file_format, "")
-        self.assertEqual(self.candidate.file_hash_sha256, "")
-
-        response.close.assert_called_once()
 
     def setUp(self):
         self.discovery_run = DiscoveryRun.objects.create(
@@ -129,6 +78,56 @@ class WikimediaImageDownloaderTests(TestCase):
         session = Mock()
         session.get.return_value = response
         return session
+
+    @patch(
+        "apps.catalog.services.images.image_downloader._validate_public_dns"
+    )
+    def test_image_url_change_during_download_prevents_file_storage(
+        self,
+        mock_dns,
+    ):
+        content = self.make_image()
+        response = self.make_response(content)
+
+        changed_url = (
+            "https://upload.wikimedia.org/changed-example.jpg"
+        )
+
+        session = Mock()
+
+        def update_url_and_return_response(*args, **kwargs):
+            # Ağ isteği devam ederken başka bir işlem URL'yi değiştiriyor.
+            ImageCandidate.objects.filter(
+                pk=self.candidate.pk
+            ).update(image_url=changed_url)
+
+            return response
+
+        session.get.side_effect = update_url_and_return_response
+
+        with self.assertRaisesMessage(
+            ImageDownloadError,
+            "Görsel indirilirken kaynak URL değişti.",
+        ):
+            download_wikimedia_image(
+                self.candidate,
+                session=session,
+            )
+
+        self.candidate.refresh_from_db()
+
+        self.assertEqual(
+            self.candidate.image_url,
+            changed_url,
+        )
+
+        self.assertFalse(self.candidate.image_file)
+        self.assertIsNone(self.candidate.width)
+        self.assertIsNone(self.candidate.height)
+        self.assertEqual(self.candidate.file_format, "")
+        self.assertEqual(self.candidate.file_hash_sha256, "")
+
+        response.close.assert_called_once()
 
     @patch(
         "apps.catalog.services.images.image_downloader._validate_public_dns"
@@ -543,16 +542,23 @@ class WikimediaImageDownloaderTests(TestCase):
     @patch(
         "apps.catalog.services.images.image_downloader._validate_public_dns"
     )
-    def test_http_error_does_not_store_file(self, mock_dns):
-        import requests
-
-        response = self.make_response(b"")
+    def test_http_error_includes_status_code_and_does_not_store_file(
+        self,
+        mock_dns,
+    ):
+        response = self.make_response(
+            b"",
+            status_code=403,
+        )
         response.raise_for_status.side_effect = requests.HTTPError(
             "HTTP error"
         )
         session = self.make_session(response)
 
-        with self.assertRaises(ImageDownloadError):
+        with self.assertRaisesMessage(
+            ImageDownloadError,
+            "HTTP 403",
+        ):
             download_wikimedia_image(
                 self.candidate,
                 session=session,
@@ -560,6 +566,7 @@ class WikimediaImageDownloaderTests(TestCase):
 
         self.candidate.refresh_from_db()
         self.assertFalse(self.candidate.image_file)
+        response.close.assert_called_once()
 
     @patch(
         "apps.catalog.services.images.image_downloader._validate_public_dns"

@@ -329,30 +329,52 @@ class QualityAssessmentEngineTests(TestCase):
             [finding.finding_code for finding in assessment.findings],
         )
 
-    def test_single_source_returns_review_for_source_diversity(self):
+    def test_single_source_does_not_fail_for_source_diversity(self):
         references = {
-            key: [
+            "story": [
                 self._citation(
                     self.source_one,
-                    (
-                        "Galata Tower was built in the fourteenth century."
-                        if key == "story"
-                        else "The tower has served several historical purposes."
-                    ),
+                    "Galata Tower was built in the fourteenth century.",
                 )
-            ]
-            for key in self.valid_references
+            ],
+            "why_visit": [
+                self._citation(
+                    self.source_one,
+                    "The tower has served several historical purposes.",
+                )
+            ],
+            "visitor_tips": [
+                self._citation(
+                    self.source_one,
+                    "The tower has served several historical purposes.",
+                )
+            ],
         }
 
         draft = self._create_draft(references=references)
 
         assessment = self._assess(draft)
 
-        self.assertEqual(assessment.decision, "REVIEW")
-        self.assertIn(
+        self.assertEqual(
+            assessment.decision,
+            "PASS",
+            msg=(
+                f"Findings: "
+                f"{[(f.finding_code, f.description) for f in assessment.findings]}"
+            ),
+        )
+        self.assertNotIn(
             "RESEARCH_INSUFFICIENT_SOURCE_DIVERSITY",
             [finding.finding_code for finding in assessment.findings],
         )
+
+        diversity_check = next(
+            check
+            for check in assessment.checks
+            if check.check_name == "research_source_diversity"
+        )
+        self.assertEqual(diversity_check.status, "NOT_APPLICABLE")
+        self.assertFalse(assessment.publication_allowed)
 
     def test_discovery_run_mismatch_raises_error(self):
         another_run = DiscoveryRun.objects.create(
