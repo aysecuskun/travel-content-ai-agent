@@ -225,8 +225,6 @@ Potential improvements include:
 - Improved multilingual content generation.
 - More granular content quality evaluation.
 - Better handling of conflicting sources.
-- Structured feedback from the Quality Agent.
-- Orchestrator-managed regeneration and correction cycles.
 
 These improvements must preserve source traceability and human approval requirements.
 
@@ -449,8 +447,6 @@ Olası geliştirmeler:
 - Geliştirilmiş çok dilli içerik üretimi.
 - Daha ayrıntılı içerik kalite değerlendirmesi.
 - Çelişen kaynakların daha iyi yönetilmesi.
-- Daha güçlü iddia düzeyinde kanıt eşleştirmesi.
-- Geliştirilmiş çok dilli içerik üretimi.
 
 Quality Agent geri bildiriminin Content Agent'a yönlendirilmesi ve sınırlı yeniden üretim döngüsü Orchestrator üzerinden uygulanmıştır.
 
