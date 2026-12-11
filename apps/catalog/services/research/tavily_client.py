@@ -3,6 +3,8 @@ import os
 
 from tavily import TavilyClient
 
+from apps.catalog.services.api_retry import call_with_transient_retries
+
 
 class TavilyConfigurationError(Exception):
     """Tavily yapılandırmasıyla ilgili hata."""
@@ -53,13 +55,16 @@ class TavilySearchClient:
             )
 
         try:
-            response = self.client.search(
-                query=query.strip(),
-                search_depth=search_depth,
-                topic="general",
-                max_results=max_results,
-                include_answer=False,
-                include_raw_content="markdown",
+            response = call_with_transient_retries(
+                lambda: self.client.search(
+                    query=query.strip(),
+                    search_depth=search_depth,
+                    topic="general",
+                    max_results=max_results,
+                    include_answer=False,
+                    include_raw_content="markdown",
+                ),
+                operation_name="Tavily Search",
             )
 
             if not isinstance(response, dict):
@@ -133,12 +138,15 @@ class TavilySearchClient:
             raise ValueError("query verilmişse boş olmayan bir metin olmalıdır.")
 
         try:
-            response = self.client.extract(
-                urls=normalized_urls,
-                extract_depth=extract_depth,
-                format=output_format,
-                timeout=timeout,
-                query=query.strip() if query else None,
+            response = call_with_transient_retries(
+                lambda: self.client.extract(
+                    urls=normalized_urls,
+                    extract_depth=extract_depth,
+                    format=output_format,
+                    timeout=timeout,
+                    query=query.strip() if query else None,
+                ),
+                operation_name="Tavily Extract",
             )
 
             if not isinstance(response, dict):

@@ -61,7 +61,7 @@ class OpenAIJSONClient:
 
         self.client = OpenAI(
             api_key=api_key,
-            max_retries=0,
+            max_retries=2,
             timeout=self.REQUEST_TIMEOUT_SECONDS,
         )
 
@@ -69,7 +69,7 @@ class OpenAIJSONClient:
         """
         OpenAI'den JSON formatında yanıt alır.
 
-        Otomatik tekrar denemesi kapalıdır.
+        OpenAI SDK geçici API hatalarını en fazla iki kez yeniden dener.\n        Agent/workflow bütünü tekrarlanmaz.
         API yanıtı veritabanına veya dosyaya kaydedilmez.
         """
 
@@ -106,7 +106,8 @@ class OpenAIJSONClient:
 
         except Exception as exc:
             raise OpenAIResponseError(
-                "OpenAI API isteği başarısız oldu."
+                "OpenAI API isteği başarısız oldu. "
+                f"Neden: {type(exc).__name__}: {exc}"
             ) from exc
 
         if response.status != "completed":

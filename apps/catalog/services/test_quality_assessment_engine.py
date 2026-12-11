@@ -47,12 +47,6 @@ class QualityAssessmentEngineTests(TestCase):
                     "Galata Tower was built in the fourteenth century.",
                 )
             ],
-            "legends": [
-                self._citation(
-                    self.source_two,
-                    "The tower is a prominent example of medieval architecture.",
-                )
-            ],
             "why_visit": [
                 self._citation(
                     self.source_one,
@@ -71,10 +65,6 @@ class QualityAssessmentEngineTests(TestCase):
             "story": (
                 "Galata Tower is one of Istanbul's important historical "
                 "landmarks, with a long and distinctive architectural past."
-            ),
-            "legends": (
-                "The tower has inspired many stories and legends throughout "
-                "its history, becoming part of Istanbul's cultural identity."
             ),
             "why_visit": (
                 "Visitors can explore the tower's historical character and "
@@ -127,7 +117,7 @@ class QualityAssessmentEngineTests(TestCase):
             discovery_run=discovery_run or self.run,
             version=1,
             story=content["story"],
-            legends=content["legends"],
+            legends="",
             why_visit=content["why_visit"],
             visitor_tips=content["visitor_tips"],
             source_references=references,
@@ -148,13 +138,15 @@ class QualityAssessmentEngineTests(TestCase):
         assessment = self._assess(draft)
 
         self.assertEqual(
-    assessment.decision,
-    "PASS",
-    msg=(
-        f"Findings: {[(f.finding_code, f.description) for f in assessment.findings]}\n"
-        f"Checks: {[(c.check_name, c.status, c.reason) for c in assessment.checks]}"
-    ),
-)
+            assessment.decision,
+            "PASS",
+            msg=(
+                f"Findings: "
+                f"{[(f.finding_code, f.description) for f in assessment.findings]}\n"
+                f"Checks: "
+                f"{[(c.check_name, c.status, c.reason) for c in assessment.checks]}"
+            ),
+        )
         self.assertEqual(assessment.risk_level, "LOW")
         self.assertEqual(assessment.findings, [])
         self.assertTrue(assessment.review_required)
@@ -337,30 +329,52 @@ class QualityAssessmentEngineTests(TestCase):
             [finding.finding_code for finding in assessment.findings],
         )
 
-    def test_single_source_returns_review_for_source_diversity(self):
+    def test_single_source_does_not_fail_for_source_diversity(self):
         references = {
-            key: [
+            "story": [
                 self._citation(
                     self.source_one,
-                    (
-                        "Galata Tower was built in the fourteenth century."
-                        if key == "story"
-                        else "The tower has served several historical purposes."
-                    ),
+                    "Galata Tower was built in the fourteenth century.",
                 )
-            ]
-            for key in self.valid_references
+            ],
+            "why_visit": [
+                self._citation(
+                    self.source_one,
+                    "The tower has served several historical purposes.",
+                )
+            ],
+            "visitor_tips": [
+                self._citation(
+                    self.source_one,
+                    "The tower has served several historical purposes.",
+                )
+            ],
         }
 
         draft = self._create_draft(references=references)
 
         assessment = self._assess(draft)
 
-        self.assertEqual(assessment.decision, "REVIEW")
-        self.assertIn(
+        self.assertEqual(
+            assessment.decision,
+            "PASS",
+            msg=(
+                f"Findings: "
+                f"{[(f.finding_code, f.description) for f in assessment.findings]}"
+            ),
+        )
+        self.assertNotIn(
             "RESEARCH_INSUFFICIENT_SOURCE_DIVERSITY",
             [finding.finding_code for finding in assessment.findings],
         )
+
+        diversity_check = next(
+            check
+            for check in assessment.checks
+            if check.check_name == "research_source_diversity"
+        )
+        self.assertEqual(diversity_check.status, "NOT_APPLICABLE")
+        self.assertFalse(assessment.publication_allowed)
 
     def test_discovery_run_mismatch_raises_error(self):
         another_run = DiscoveryRun.objects.create(

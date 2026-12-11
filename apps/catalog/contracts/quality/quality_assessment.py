@@ -16,8 +16,8 @@ from apps.catalog.contracts.quality.base import ContractModel
 
 
 QUALITY_AGENT_NAME = "quality_agent"
-QUALITY_AGENT_VERSION = "0.1.0"
-QUALITY_POLICY_VERSION = "1.0.0"
+QUALITY_AGENT_VERSION = "0.2.0"
+QUALITY_POLICY_VERSION = "1.1.0"
 
 
 QualityDecision = Literal[

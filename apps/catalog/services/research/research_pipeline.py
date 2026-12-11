@@ -7,7 +7,9 @@ from apps.catalog.models import DiscoverySourceResult
 
 from .source_collector import collect_sources
 from .source_evaluator import evaluate_source
+from .source_evaluator import is_candidate_source_eligible
 from .tavily_client import TavilySearchClient
+from .research_query_strategy import build_research_queries
 
 
 EXTRACT_CONTENT_LIMIT = 5000
@@ -25,6 +27,7 @@ class ResearchPipelineResult:
 
     collected_count: int = 0
     collection_skipped_count: int = 0
+    reused_source_count: int = 0
 
     evaluated_count: int = 0
     processed_count: int = 0
@@ -192,8 +195,8 @@ def run_research_pipeline(
 
     İşlem sırası:
 
-    1. Tavily Search ile kaynakları toplar.
-    2. Kaynakları konuya göre değerlendirir.
+    1. Tavily Search ile yeni kaynakları toplar.
+    2. DiscoveryRun içinde birikmiş tüm kaynakları konuya göre yeniden değerlendirir.
     3. PROCESSED durumundaki ve içerikleri belirlenen
        karakter sınırının altında olan kaynakları seçer.
     4. Seçilen URL'leri tek Extract isteğinde gönderir.
@@ -212,22 +215,67 @@ def run_research_pipeline(
             "max_content_length pozitif bir tam sayı olmalıdır."
         )
 
-    try:
-        collection = collect_sources(
-            discovery_run=discovery_run,
-            query=query,
-            max_results=max_results,
-            search_depth=search_depth,
-        )
-    except Exception as exc:
+    queries = build_research_queries(
+        subject_name=subject_name,
+        city=getattr(discovery_run, "city", None),
+        country=getattr(discovery_run, "country", None),
+        alternative_names=alternative_names,
+    )
+    # Keep the caller's contextual query for the broad search while adding
+    # independent official and academic discovery tracks.
+    queries[0] = query.strip() if isinstance(query, str) and query.strip() else queries[0]
+
+    collection = type("AggregatedCollection", (), {
+        "created_count": 0,
+        "skipped_count": 0,
+        "sources": [],
+    })()
+    collection_errors = []
+
+    for search_query in queries:
+        try:
+            partial = collect_sources(
+                discovery_run=discovery_run,
+                query=search_query,
+                max_results=max_results,
+                search_depth=search_depth,
+            )
+            collection.created_count += partial.created_count
+            collection.skipped_count += partial.skipped_count
+            collection.sources.extend(partial.sources)
+        except Exception as exc:
+            collection_errors.append({
+                "query": search_query,
+                "error": str(exc),
+            })
+
+    if (
+        not collection.sources
+        and collection.created_count == 0
+        and not discovery_run.source_results.exists()
+    ):
         raise ResearchPipelineError(
-            "Araştırma kaynakları toplanamadı."
-        ) from exc
+            "Araştırma kaynakları hiçbir arama kanalından toplanamadı."
+        ) from (RuntimeError(str(collection_errors)) if collection_errors else None)
+
+    # Candidate generation must consider the complete source set accumulated
+    # by this DiscoveryRun, not only URLs returned by the latest Search call.
+    # Re-evaluate every source against the explicit subject so stale relevance
+    # decisions from an earlier query cannot silently survive.
+    all_sources = list(
+        discovery_run.source_results.order_by("pk")
+    )
 
     result = ResearchPipelineResult(
-        sources=collection.sources,
+        sources=all_sources,
         collected_count=collection.created_count,
         collection_skipped_count=collection.skipped_count,
+        reused_source_count=max(
+            0,
+            len(all_sources) - collection.created_count,
+        ),
+        evaluation_errors=list(collection_errors),
+        evaluation_error_count=len(collection_errors),
     )
 
     eligible_sources = []
@@ -250,7 +298,10 @@ def run_research_pipeline(
 
                 content = evaluated_source.content or ""
 
-                if len(content) < max_content_length:
+                if (
+                    is_candidate_source_eligible(evaluated_source)
+                    and len(content) < max_content_length
+                ):
                     eligible_sources.append(evaluated_source)
 
             elif (

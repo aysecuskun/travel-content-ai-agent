@@ -12,6 +12,7 @@ from apps.catalog.models import (
     DiscoverySourceResult,
 )
 from apps.catalog.services.candidate_validator import DiscoveryCandidate
+from apps.catalog.services.research.source_evaluator import is_candidate_source_eligible
 
 
 class LLMClient(Protocol):
@@ -112,13 +113,7 @@ def _prepare_source_data(sources):
         if not isinstance(source, DiscoverySourceResult):
             continue
 
-        if source.status != DiscoverySourceResult.Status.PROCESSED:
-            continue
-
-        if not source.content or not source.content.strip():
-            continue
-
-        if not source.source_url:
+        if not is_candidate_source_eligible(source):
             continue
 
         source_data.append({
@@ -204,6 +199,12 @@ def map_evidence_source_type(source):
 
     if source_type == DiscoverySourceResult.SourceType.GOVERNMENT:
         return DiscoveryEvidence.SourceType.GOVERNMENT
+
+    if source_type == DiscoverySourceResult.SourceType.ACADEMIC:
+        return DiscoveryEvidence.SourceType.ACADEMIC
+
+    if source_type == DiscoverySourceResult.SourceType.ENCYCLOPEDIA:
+        return DiscoveryEvidence.SourceType.ENCYCLOPEDIA
 
     if source_type == DiscoverySourceResult.SourceType.NEWS:
         return DiscoveryEvidence.SourceType.NEWS
@@ -317,8 +318,8 @@ def _validate_evidence(item, source):
         "observed_data": {
             "criterion_score": float(criterion_score),
         },
-        "reliability_score": float(reliability),
-        "evidence_confidence": float(confidence),
+        "reliability_score": reliability,
+        "evidence_confidence": confidence,
         "collected_at": source.collected_at,
     }
 
@@ -372,7 +373,8 @@ def generate_candidates(
 
     except Exception as exc:
         raise CandidateGenerationError(
-            "LLM aday üretimi sırasında hata oluştu."
+            "LLM aday üretimi sırasında hata oluştu. "
+            f"Neden: {type(exc).__name__}: {exc}"
         ) from exc
 
     raw_candidates = parsed_response.get("candidates")

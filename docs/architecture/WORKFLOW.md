@@ -18,12 +18,12 @@ It distinguishes between:
 
 - Currently implemented processing flows
 - Individual agent responsibilities
-- Planned Orchestrator-based coordination
+- Implemented Orchestrator-based coordination
 - Human review and approval points
 
 The purpose is to make the execution logic, responsibility boundaries, and future integration strategy explicit.
 
-**Important:** The complete automated workflow is not yet implemented. The diagrams in this document distinguish existing capabilities from planned coordination.
+**Implementation status:** The destination Orchestrator workflow is implemented and tested. The document distinguishes implemented routing from remaining limitations.
 
 ## 2. Workflow Design Principles
 
@@ -75,9 +75,9 @@ This area covers:
 - Quality findings
 - Feedback generation
 - Human review
-- Future Orchestrator-based workflow coordination
+- Orchestrator-based workflow coordination
 
-These areas are logically connected but are not yet managed by one fully automated Orchestrator.
+These areas are coordinated by the implemented destination Orchestrator, with optional image processing and mandatory human-review gates.
 
 ## 4. Destination Discovery and Content Workflow
 
@@ -152,7 +152,7 @@ Current decisions are:
 - REVIEW
 - FAIL
 
-The Quality Agent does not automatically invoke the Content Agent again. It only returns its assessment and feedback.
+The Quality Agent only returns its assessment and feedback. The Orchestrator routes supported Content-only REWORK feedback within a bounded iteration limit.
 
 ### 4.5 Current Destination Processing Flow
 
@@ -190,7 +190,7 @@ flowchart TD
     K -.->|"Manual or future coordinated rework"| F
 ```
 
-**Implementation note:** Quality assessment is implemented for destination content. The automatic rework connection is a future workflow capability, not an existing automatic retry mechanism.
+**Implementation note:** Quality assessment is implemented for destination content. The Orchestrator automatically routes only supported Content-targeted REWORK; other routes are escalated to human review.
 
 ## 5. Image Discovery and Copyright Workflow
 
@@ -367,11 +367,11 @@ The responsibility boundary is:
 
 This separation prevents the Quality Agent from becoming responsible for both evaluation and execution control.
 
-## 7. Planned Orchestrator Workflow
+## 7. Implemented Orchestrator Workflow
 
-The Orchestrator is a planned component that will connect the existing agent capabilities.
+The Orchestrator connects the existing specialist agents for destination workflows. It owns stage sequencing, persisted workflow state, supported quality routing, and human-review escalation. Domain-specific logic remains inside each specialist agent.
 
-Its future responsibilities include:
+Implemented responsibilities include:
 
 1. Creating or initializing a workflow.
 2. Selecting the next required processing step.
@@ -384,50 +384,51 @@ Its future responsibilities include:
 9. Directing uncertain cases to human review.
 10. Recording workflow history and final state.
 
-### 7.1 Planned Feedback Loop
+### 7.1 Implemented Feedback Loop
 
 ```mermaid
 flowchart TD
     A["Orchestrator"]
-    B["Specialist Agent"]
+    B["Content Agent (supported rework target)"]
     C["Agent Output"]
     D["Quality Agent"]
     E{"Assessment Decision"}
     F["Structured Feedback"]
-    G["Orchestrator Rework Decision"]
+    G["Content-only route and iteration check"]
     H["Human Review"]
-    I["Continue Workflow"]
-    J["Stop Workflow"]
+    I["Manual checkpoint and side-effect reconciliation"]
+    J["No generic workflow resume or restart API"]
 
     A --> B
     B --> C
     C --> D
     D --> E
 
-    E -->|PASS| I
+    E -->|PASS| H
     E -->|REWORK| F
     F --> G
-    G -->|Within Limits| B
+    G -->|Within iteration limit| B
     G -->|Limit Reached| H
 
     E -->|REVIEW| H
-    E -->|FAIL| J
+    E -->|FAIL| H
 
-    H -->|Approved| I
-    H -->|Rejected| J
+    H --> I
+    I --> J
 ```
 
-This is a target design. The Orchestrator and automated feedback loop have not yet been implemented.
+This diagram describes the implemented feedback loop. Automatic rework is supported only for Content-targeted feedback within the iteration limit; unsupported routes are escalated. The Human Review node is an operational review gate, not a generic approve/reject/continue API. Only the separate Candidate Review continuation path is implemented.
 
 ### 7.2 Iteration and Retry Controls
 
-The future Orchestrator should enforce:
+The Orchestrator enforces:
 
 - Maximum iteration count
 - Maximum retry count
 - Clear stop conditions
 - Error classification
-- Duplicate execution prevention
+- Atomic claiming of a pending DiscoveryRun and Candidate Review continuation
+- No global idempotency guarantee across all workflow stages
 - Workflow state consistency
 - Human escalation rules
 
@@ -448,7 +449,9 @@ It is particularly important when:
 - Quality results require human interpretation
 - A final publication decision is needed
 
-The system should preserve the assessment and evidence history so that reviewers can understand why a decision was made.
+The system preserves the latest persisted checkpoint, agent results, and transition history so that reviewers can inspect the last known state. A process interruption between an external side effect and its checkpoint may require manual reconciliation.
+
+There is no generic human decision API to approve, reject, restart, or resume every interrupted workflow. The implemented continuation method is limited to workflows paused at the Candidate Review gate. Stale recovery is a quarantine operation and must only be invoked after confirming that the worker is no longer active.
 
 A technical assessment must not be presented as legal approval.
 
@@ -475,7 +478,7 @@ Error handling should preserve traceability and avoid silently converting failur
 
 ## 10. Workflow Observability
 
-The future workflow should make processing history understandable.
+The persisted workflow makes processing history understandable.
 
 Useful information includes:
 
@@ -506,10 +509,10 @@ Observability will help with debugging, auditability, cost analysis, and future 
 | Destination content quality assessment | Implemented |
 | Quality assessment for image candidates | Not implemented |
 | Quality assessment for complete workflows | Not implemented |
-| Automated Orchestrator | Planned |
-| Automated quality-feedback rework | Planned |
-| Central workflow state management | Planned |
-| Full end-to-end orchestrated execution | Planned |
+| Destination Orchestrator | Implemented |
+| Quality-feedback rework | Partially implemented — Content-only, bounded |
+| Persistent workflow state management | Implemented |
+| Destination end-to-end orchestrated execution | Implemented |
 
 ## 12. Conclusion
 
@@ -517,7 +520,7 @@ The workflow architecture separates discovery, research, content generation, ima
 
 Each component has a defined responsibility and communicates through structured data.
 
-The current implementation provides specialist capabilities and their supporting services. The next major step is to implement the Orchestrator, establish persistent workflow state, and connect the existing agents through a controlled feedback loop.
+The current implementation connects specialist capabilities through a persisted destination Orchestrator workflow. Remaining work is the final audit, documentation and deployment review, and release preparation.
 
 Human oversight and evidence traceability will remain essential throughout this process.
 
@@ -533,12 +536,12 @@ Doküman şu konuları birbirinden ayırır:
 
 - Mevcut durumda geliştirilmiş işlem akışları
 - Her ajanın sorumlulukları
-- Orchestrator tabanlı planlanan koordinasyon
+- Orchestrator tabanlı geliştirilmiş koordinasyon
 - İnsan incelemesi ve onay noktaları
 
 Amaç; yürütme mantığını, sorumluluk sınırlarını ve gelecekteki entegrasyon stratejisini açıkça tanımlamaktır.
 
-**Önemli:** Otomatik iş akışının tamamı henüz geliştirilmemiştir. Bu dokümandaki diyagramlar mevcut yeteneklerle planlanan koordinasyonu birbirinden ayırır.
+**Uygulama durumu:** Destinasyon Orchestrator iş akışı geliştirilmiş ve test edilmiştir. Doküman, uygulanan yönlendirme davranışlarını kalan kısıtlamalardan ayırır.
 
 ## 2. İş Akışı Tasarım İlkeleri
 
@@ -590,9 +593,9 @@ Bu alan aşağıdaki süreçleri kapsar:
 - Kalite bulguları
 - Geri bildirim üretimi
 - İnsan incelemesi
-- Gelecekte Orchestrator tabanlı iş akışı koordinasyonu
+- Orchestrator tabanlı iş akışı koordinasyonu
 
-Bu alanlar mantıksal olarak birbiriyle bağlantılıdır; ancak henüz tek bir otomatik Orchestrator tarafından yönetilmemektedir.
+Bu alanlar, isteğe bağlı görsel işleme ve zorunlu insan incelemesi kapılarıyla geliştirilmiş destinasyon Orchestrator'ı tarafından koordine edilir.
 
 ## 4. Destinasyon Keşfi ve İçerik İş Akışı
 
@@ -685,7 +688,7 @@ flowchart TD
     H["Kalite Değerlendirmesi"]
     I{"Kalite Kararı"}
     J["İnsan İncelemesi"]
-    K["Ek Düzeltme"]
+    K["Content Agent için sınırlı otomatik düzeltme"]
     L["Durdur veya Reddet"]
 
     A --> B
@@ -702,10 +705,10 @@ flowchart TD
     I -->|REWORK| K
     I -->|FAIL| L
 
-    K -.->|"Manuel veya gelecekte koordine edilecek düzeltme"| F
+    K -->|"İterasyon sınırı içinde"| F
 ```
 
-**Uygulama notu:** Destinasyon içeriği için kalite değerlendirmesi geliştirilmiştir. Otomatik düzeltme bağlantısı gelecekte hedeflenen bir iş akışı yeteneğidir; mevcut otomatik tekrar mekanizması değildir.
+**Uygulama notu:** Quality Agent yalnızca değerlendirme ve geri bildirim üretir. Orchestrator, yalnızca Content Agent'ı hedefleyen REWORK kararlarını tanımlı iterasyon sınırı içinde yeniden içerik üretimine yönlendirir. Research, Image, Copyright veya karma rotalar otomatik tekrar çalıştırılmaz; insan incelemesine aktarılır.
 
 ## 5. Görsel Keşfi ve Telif Hakkı İş Akışı
 
@@ -882,11 +885,11 @@ Sorumluluk sınırları şöyledir:
 
 Bu ayrım, Quality Agent'ın hem değerlendirme hem de yürütme kontrolünden sorumlu hâle gelmesini önler.
 
-## 7. Planlanan Orchestrator İş Akışı
+## 7. Geliştirilmiş Orchestrator İş Akışı
 
-Orchestrator, mevcut ajan yeteneklerini birbirine bağlayacak planlanan bir bileşendir.
+Orchestrator, destinasyon iş akışları için mevcut uzman ajanları birbirine bağlar. Aşama sıralamasından, kalıcı workflow durumundan, desteklenen kalite yönlendirmesinden ve insan incelemesine aktarımdan sorumludur. Alan uzmanlığına ait mantık ilgili ajanda kalır.
 
-Gelecekteki sorumlulukları şunları içerecektir:
+Geliştirilmiş sorumluluklar:
 
 1. Bir iş akışı oluşturmak veya başlatmak.
 2. Sıradaki gerekli işlem adımını seçmek.
@@ -899,17 +902,17 @@ Gelecekteki sorumlulukları şunları içerecektir:
 9. Belirsiz durumları insan incelemesine yönlendirmek.
 10. İş akışı geçmişini ve son durumunu kaydetmek.
 
-### 7.1 Planlanan Geri Bildirim Döngüsü
+### 7.1 Geliştirilmiş Geri Bildirim Döngüsü
 
 ```mermaid
 flowchart TD
     A["Orchestrator"]
-    B["Uzman Ajan"]
+    B["Content Agent (desteklenen düzeltme hedefi)"]
     C["Ajan Çıktısı"]
     D["Quality Agent"]
     E{"Değerlendirme Kararı"}
     F["Yapılandırılmış Geri Bildirim"]
-    G["Orchestrator Düzeltme Kararı"]
+    G["Yalnızca Content rotası ve iterasyon kontrolü"]
     H["İnsan İncelemesi"]
     I["İş Akışına Devam"]
     J["İş Akışını Durdur"]
@@ -919,24 +922,24 @@ flowchart TD
     C --> D
     D --> E
 
-    E -->|PASS| I
+    E -->|PASS| H
     E -->|REWORK| F
     F --> G
-    G -->|Sınırlar İçinde| B
+    G -->|İterasyon sınırı içinde| B
     G -->|Sınıra Ulaşıldı| H
 
     E -->|REVIEW| H
-    E -->|FAIL| J
+    E -->|FAIL| H
 
     H -->|Onaylandı| I
     H -->|Reddedildi| J
 ```
 
-Bu diyagram hedeflenen tasarımı gösterir. Orchestrator ve otomatik geri bildirim döngüsü henüz geliştirilmemiştir.
+Bu diyagram geliştirilmiş geri bildirim döngüsünü gösterir. Otomatik düzeltme yalnızca iterasyon sınırı içinde Content hedefli geri bildirimler için desteklenir; desteklenmeyen rotalar insan incelemesine aktarılır.
 
 ### 7.2 İterasyon ve Tekrar Kontrolleri
 
-Gelecekteki Orchestrator şu kontrolleri uygulamalıdır:
+Orchestrator aşağıdaki kontrolleri uygular:
 
 - Maksimum iterasyon sayısı
 - Maksimum tekrar deneme sayısı
@@ -990,7 +993,7 @@ Hata yönetimi izlenebilirliği korumalı ve başarısızlıkların sessizce ba�
 
 ## 10. İş Akışı İzlenebilirliği
 
-Gelecekteki iş akışı, işlem geçmişinin anlaşılabilir olmasını sağlamalıdır.
+Kalıcı workflow kayıtları işlem geçmişinin anlaşılabilir olmasını sağlar.
 
 Yararlı bilgiler şunlardır:
 
@@ -1021,10 +1024,10 @@ Yararlı bilgiler şunlardır:
 | Destinasyon içeriği kalite değerlendirmesi | Geliştirildi |
 | Görsel adayları için kalite değerlendirmesi | Geliştirilmedi |
 | Tam iş akışları için kalite değerlendirmesi | Geliştirilmedi |
-| Otomatik Orchestrator | Planlandı |
-| Otomatik kalite geri bildirimiyle düzeltme | Planlandı |
-| Merkezi iş akışı durumu yönetimi | Planlandı |
-| Orchestrator ile tam uçtan uca yürütme | Planlandı |
+| Destinasyon Orchestrator | Geliştirildi |
+| Quality geri bildirimiyle düzeltme | Kısmen geliştirildi — yalnızca sınırlı Content rotası |
+| Kalıcı iş akışı durumu yönetimi | Geliştirildi |
+| Orchestrator ile destinasyon uçtan uca yürütme | Geliştirildi |
 
 ## 12. Sonuç
 
@@ -1032,6 +1035,6 @@ Yararlı bilgiler şunlardır:
 
 Her bileşenin tanımlanmış bir sorumluluğu vardır ve bileşenler yapılandırılmış veriler aracılığıyla iletişim kurar.
 
-Mevcut uygulama uzman ajan yeteneklerini ve bunları destekleyen servisleri sağlar. Bir sonraki büyük adım Orchestrator'ın geliştirilmesi, kalıcı iş akışı durumunun oluşturulması ve mevcut ajanların kontrollü bir geri bildirim döngüsüyle birbirine bağlanmasıdır.
+Mevcut uygulama uzman ajan yeteneklerini kalıcı bir destinasyon Orchestrator iş akışı üzerinden birbirine bağlar. Kalan çalışma son denetim, dokümantasyon ve dağıtım incelemesi ile yayına hazırlıktır.
 
 İnsan denetimi ve kanıtların izlenebilirliği bu süreç boyunca temel önemini koruyacaktır.

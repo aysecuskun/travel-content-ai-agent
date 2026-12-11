@@ -677,7 +677,6 @@ class ContentGeneratorTests(TestCase):
 
         for field in (
             "story",
-            "legends",
             "why_visit",
             "visitor_tips",
         ):
@@ -725,7 +724,7 @@ class ContentGeneratorTests(TestCase):
         self.assertEqual(result.draft.generation_model, "test-model")
 
         self.assertTrue(result.draft.story)
-        self.assertTrue(result.draft.legends)
+        self.assertEqual(result.draft.legends, "")
         self.assertTrue(result.draft.why_visit)
         self.assertTrue(result.draft.visitor_tips)
 
@@ -806,19 +805,68 @@ class ContentGeneratorTests(TestCase):
 
         self.assertEqual(ContentDraft.objects.count(), 0)
 
-    def test_requires_at_least_two_eligible_sources(self):
+    def test_generates_content_with_one_eligible_source(self):
         self.source_2.delete()
 
-        llm_client = self.create_llm_client()
+        response = {
+            "story": {
+                "text": (
+                    "Galata Kulesi hakkında tek kaynakla "
+                    "desteklenen bilgilendirici bir açıklamadır."
+                ),
+                "citations": [
+                    {
+                        "source_result_id": self.source_1.pk,
+                        "quote": self.SOURCE_QUOTE_1,
+                    }
+                ],
+            },
+            "why_visit": {
+                "text": (
+                    "Mevcut güvenilir kaynaklarda bu bölümde "
+                    "aktarılabilecek yeterli doğrulanmış bilgi "
+                    "bulunmamaktadır."
+                ),
+                "citations": [],
+            },
+            "visitor_tips": {
+                "text": (
+                    "Mevcut güvenilir kaynaklarda bu bölümde "
+                    "aktarılabilecek yeterli doğrulanmış bilgi "
+                    "bulunmamaktadır."
+                ),
+                "citations": [],
+            },
+        }
 
-        with self.assertRaises(ContentGenerationError):
-            generate_content_draft(
-                self.discovery_run,
-                llm_client=llm_client,
-            )
+        llm_client = self.create_llm_client(
+            json.dumps(response, ensure_ascii=False)
+        )
 
-        llm_client.generate_json.assert_not_called()
-        self.assertEqual(ContentDraft.objects.count(), 0)
+        result = generate_content_draft(
+            self.discovery_run,
+            llm_client=llm_client,
+        )
+
+        llm_client.generate_json.assert_called_once()
+
+        self.assertIsNotNone(result.draft)
+        self.assertEqual(result.draft.status, "pending_review")
+        self.assertEqual(
+            result.used_source_ids,
+            [self.source_1.pk],
+        )
+        self.assertEqual(result.skipped_source_count, 2)
+        self.assertEqual(ContentDraft.objects.count(), 1)
+
+        self.assertEqual(
+            result.draft.why_visit,
+            response["why_visit"]["text"],
+        )
+        self.assertEqual(
+            result.draft.visitor_tips,
+            response["visitor_tips"]["text"],
+        )
 
     def test_creates_new_version_without_deleting_previous_draft(self):
         first_client = self.create_llm_client()

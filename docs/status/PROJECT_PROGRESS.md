@@ -2,9 +2,9 @@
 # Project Progress Report
 
 **Document Version:** 1.0.0  
-**Last Updated:** 6 December 2026  
+**Last Updated:** 9 December 2026  
 **Project:** Travel Content AI Agent  
-**Status:** Specialist agents implemented; Orchestrator pending
+**Status:** Specialist agents and destination Orchestrator implemented; final audit and release preparation in progress
 
 ---
 
@@ -39,11 +39,11 @@ The public-facing travel product, Seyahat Ajandası, is a separate project and i
 | Image Agent | Implemented | Image discovery and rights-evidence handoff |
 | Copyright Agent | Implemented | Structured copyright risk assessment |
 | Quality Agent | Implemented | Destination content quality assessment |
-| Orchestrator Agent | Planned | Workflow coordination and feedback routing |
-| End-to-End Workflow | Pending | Planned after Orchestrator implementation |
+| Orchestrator Agent | Implemented | Durable checkpoints, unexpected-error quarantine, stale-workflow recovery, Candidate Review continuation, bounded Content rework and human-review routing |
+| End-to-End Workflow | Implemented and tested | Real-agent destination path; 740 full-suite tests passed locally on 9 December 2026 before this change set; rerun required after this commit |
 | Creator / Photographer Registry | Future phase | Creator attribution and visibility |
 
-**Current milestone:** Specialist agent development has reached the Quality Agent stage. The next major engineering milestone is the Orchestrator Agent.
+**Current milestone:** System verification, integration testing and reliability validation are in progress. The current milestone is the comprehensive final audit, documentation consistency, deployment configuration review, and release preparation.
 
 ## 3. Implemented Components
 
@@ -178,51 +178,39 @@ The Quality Agent does not:
 - Control iteration limits.
 - Authorize publication.
 
-These responsibilities are planned for the Orchestrator.
+These responsibilities are handled at workflow level by the implemented Orchestrator. The Quality Agent remains limited to assessment and feedback.
 
-## 4. Orchestrator: Planned Development
+## 4. Implemented Orchestrator
 
-The Orchestrator Agent is the next major component.
+The Orchestrator coordinates the existing Research, Content, Image, Copyright, and Quality Agents without duplicating their domain logic.
 
-It will coordinate specialist agents and manage the overall workflow.
+Implemented behavior:
 
-### Planned responsibilities
+- Creates and persists an `OrchestratorWorkflow` record.
+- Coordinates destination Research, Content, optional Image, Copyright, and Quality stages.
+- Stops downstream agents when any Candidate Review remains pending.
+- Continues a Candidate Review-paused workflow after all reviews are resolved, without rerunning Research.
+- Routes Quality feedback to Content Agent only when the route is supported.
+- Bounds Content rework by the configured iteration limit.
+- Stops on critical Quality FAIL and escalates the outcome for human review.
+- Persists agent results, transitions, current stage, iteration, item IDs, and human-review details through checkpoints.
+- Quarantines stale RUNNING records for human review without automatically replaying agents.
 
-- Starting and coordinating agent execution.
-- Managing workflow state and transitions.
-- Routing structured feedback to the relevant agent.
-- Enforcing bounded retries and iteration limits.
-- Handling agent execution failures.
-- Applying workflow stop conditions.
-- Managing human approval gates.
-- Providing workflow-level execution traceability.
+The current recovery helper is deliberately conservative. It must only be invoked after confirming that the original worker is no longer active. It is not automatic crash-resume.
 
-### Planned feedback loop
+All successful paths still end at human review. ContentDraft remains `pending_review`; image-rights assessment does not grant publication rights; `publication_allowed=False` is preserved.
 
-```mermaid
-flowchart TD
-    A[Start Workflow] --> B[Execute Specialist Agent]
-    B --> C[Quality Assessment]
-    C --> D{Quality Decision}
+### Current execution path
 
-    D -->|PASS| E[Human Review]
-    D -->|REWORK| F{Iteration Limit Reached?}
-    F -->|No| G[Route Structured Feedback]
-    G --> B
-    F -->|Yes| H[Stop and Escalate]
+1. Research Agent
+2. Candidate Review gate
+3. Content Agent
+4. Optional Image Agent
+5. Copyright Agent for candidates with evidence packages
+6. Quality Agent
+7. Human Review
 
-    D -->|REVIEW| E
-    D -->|FAIL| H
-
-    E --> I{Human Decision}
-    I -->|Approved| J[Continue to Next Workflow Stage]
-    I -->|Revision Required| G
-    I -->|Rejected| H
-```
-
-This diagram represents the planned workflow. It does not describe an already implemented Orchestrator.
-
-The Orchestrator will coordinate decisions made by specialist agents. It will not replace their domain-specific responsibilities.
+Quality-driven rework currently supports Content Agent only. Research, Image, Copyright, and mixed routes are escalated rather than blindly replayed.
 
 ## 5. Test and Validation Record
 
@@ -249,84 +237,45 @@ Additional checks reported during development:
 
 **Important:** These test counts belong to different development checkpoints and must not be added together to represent a current full-suite test count.
 
-A complete integration and end-to-end test run remains pending until the Orchestrator is implemented.
+**Full-suite baseline verification (9 December 2026):** the user reported that `python manage.py test` completed with 740 tests passing and Django system checks clean before the changes in this commit. The new error-quarantine and recovery regression tests have not yet been run locally; this commit must be verified with the focused Orchestrator tests, the full `python manage.py test` suite, and `python manage.py check`.
 
 ## 6. Current Limitations
 
-The following limitations are known and intentional at this stage:
+The following limitations are intentional and should remain explicit:
 
-1. The Orchestrator Agent has not yet been implemented.
-2. Specialist agents are not yet coordinated by a complete automated workflow.
-3. Quality Agent evaluation currently focuses on destination content.
-4. Quality feedback routing and retry management are not implemented.
-5. Full workflow integration and end-to-end tests are pending.
-6. Image-rights assessments do not constitute legal advice or proof of ownership.
-7. Human review remains necessary; automatic publication is not enabled.
-8. Creator / Photographer Registry is not implemented.
+1. Research and Orchestrator workflows currently support destinations, not every DiscoveryRun item type.
+2. Quality assessment currently focuses on destination content; image-candidate and whole-workflow quality engines are not implemented.
+3. Stale workflow recovery is a human-review quarantine, not automatic crash-resume.
+4. A process interruption between an external side effect and its checkpoint may require manual reconciliation.
+5. Only Content-targeted Quality REWORK is automatically supported; other routes require human review.
+6. Image-rights assessments are technical evidence assessments, not legal advice or proof of ownership.
+7. Human review remains mandatory; automatic publication is disabled.
+8. Creator / Photographer Registry is a future phase.
+9. Production deployment still requires environment-specific database, storage, HTTPS, host, and operational configuration.
 
-These limitations define the remaining development scope and should not be presented as completed capabilities.
+## 7. Final Audit and Release Milestones
 
-## 7. Next Development Milestones
+### Milestone 1 — Comprehensive Final Audit
 
-### Milestone 1 — Documentation Completion
+- Review all agent boundaries and Orchestrator contracts.
+- Review workflow persistence, recovery behavior, and duplicate-execution risks.
+- Verify human-review and no-publication invariants.
+- Review image-rights evidence handling and conservative decisions.
+- Review provider configuration, secrets, dependencies, and operational settings.
+- Reconcile architecture, workflow, agent, and progress documentation.
+- Re-run the full test suite and Django checks after any changes.
 
-- Complete architecture documentation.
-- Complete agent documentation.
-- Document security and image-rights policies.
-- Record current implementation status and limitations.
-- Review consistency between documentation and implementation.
+### Milestone 2 — Release Preparation
 
-### Milestone 2 — Orchestrator Agent
-
-- Define Orchestrator contracts.
-- Design workflow context and state management.
-- Implement agent execution coordination.
-- Implement structured feedback routing.
-- Implement bounded retries and iteration limits.
-- Implement stop conditions and error handling.
-- Preserve human approval gates.
-
-### Milestone 3 — Orchestrator Testing
-
-- Contract tests.
-- Workflow state transition tests.
-- Agent routing tests.
-- Feedback mapping tests.
-- Retry and iteration limit tests.
-- Failure recovery tests.
-- Human approval gate tests.
-
-### Milestone 4 — Integration and End-to-End Validation
-
-- Integrate the specialist agents through the Orchestrator.
-- Validate the complete destination research and content workflow.
-- Validate image discovery and copyright assessment handoff.
-- Validate Quality Agent feedback routing.
-- Run the complete relevant test suite.
-- Recheck Django configuration and migrations.
-
-### Milestone 5 — Release Preparation
-
-- Prepare the main project README.
-- Prepare Turkish project documentation.
-- Review licensing and dependency information.
+- Complete the root README and reproducible setup instructions.
+- Review licensing and dependency notices.
 - Add CI checks where appropriate.
-- Review security and operational requirements.
-- Prepare a reproducible Istanbul pilot demonstration.
+- Prepare a repeatable Istanbul pilot demonstration.
+- Review the repository for secrets, generated files, and release artifacts.
 
-### Milestone 6 — Creator / Photographer Registry
+### Milestone 3 — Creator / Photographer Registry
 
-A later development phase will introduce a registry for image creators and photographers.
-
-The planned purpose is to:
-
-- Preserve creator and photographer information.
-- Store original source references.
-- Support attribution visibility.
-- Make creator contributions discoverable.
-- Provide a foundation for future creator-focused features.
-
-This feature is not part of the current implemented scope.
+A later development phase will introduce a registry for image creators and photographers. It is not part of the current first-version scope.
 
 ## 8. Release Readiness
 
@@ -334,20 +283,11 @@ The project is still under active development.
 
 The completion of individual specialist agents does not mean that the complete multi-agent workflow is production-ready.
 
-Before a public release, the project still requires:
-
-- Orchestrator implementation.
-- Full workflow integration.
-- End-to-end validation.
-- Documentation and repository review.
-- Security and dependency review.
-- Release and licensing preparation.
-
-Public release and project promotion should follow successful validation and an explicit release decision.
+Before a public release, the project requires completion of the current final audit, documentation reconciliation, security and dependency review, licensing decision, and release preparation. The repository remains private until those steps are complete and an explicit release decision is made.
 
 ## 9. Current Project Direction
 
-The immediate priority is to complete the Orchestrator Agent and validate the complete workflow.
+The immediate priority is to complete the final audit and reconcile the repository documentation with the verified implementation.
 
 The project aims to demonstrate more than the use of AI models. It focuses on the engineering practices required to build a reliable AI-assisted system:
 
@@ -366,9 +306,9 @@ The project aims to demonstrate more than the use of AI models. It focuses on th
 # Proje İlerleme Raporu
 
 **Doküman Versiyonu:** 1.0.0  
-**Son Güncelleme:** 6 Aralık 2026  
+**Son Güncelleme:** 9 Aralık 2026  
 **Proje:** Travel Content AI Agent  
-**Durum:** Uzman ajanlar geliştirildi; Orchestrator bekleniyor
+**Durum:** Uzman ajanlar ve destinasyon Orchestrator geliştirildi; sistem doğrulama, entegrasyon testleri, güvenilirlik denetimi ve yayına hazırlık sürüyor
 
 ---
 
@@ -403,11 +343,11 @@ Kullanıcıya yönelik seyahat ürünü Seyahat Ajandası ayrı bir projedir. Bu
 | Image Agent | Tamamlandı | Görsel keşfi ve hak kanıtlarının aktarımı |
 | Copyright Agent | Tamamlandı | Yapılandırılmış telif riski değerlendirmesi |
 | Quality Agent | Tamamlandı | Destinasyon içeriği kalite değerlendirmesi |
-| Orchestrator Agent | Planlandı | İş akışı koordinasyonu ve geri bildirim yönlendirme |
-| Uçtan Uca İş Akışı | Beklemede | Orchestrator sonrasında planlanıyor |
+| Orchestrator Agent | Geliştirildi | Kalıcı checkpoint'ler, beklenmeyen hata karantinası, stale workflow kurtarma, Candidate Review sonrası devam, sınırlı Content düzeltmesi ve insan incelemesine yönlendirme |
+| Uçtan Uca İş Akışı | Geliştirildi ve test edildi | Gerçek ajanlarla destinasyon akışı; bu değişikliklerden önce 9 Aralık 2026 tarihinde kullanıcı tarafından 740 tam testin başarılı olduğu bildirildi; commit sonrası tekrar doğrulanmalı |
 | Creator / Photographer Registry | Gelecek aşama | Üretici katkılarının ve atıfların görünür kılınması |
 
-**Mevcut kilometre taşı:** Uzman ajan geliştirme süreci Quality Agent aşamasına ulaşmıştır. Sıradaki ana mühendislik kilometre taşı Orchestrator Agent geliştirmesidir.
+**Mevcut kilometre taşı:** Sistem doğrulama, entegrasyon testleri ve güvenilirlik denetimi sürüyor. Kapsamlı son denetim, dokümantasyon tutarlılığı, dağıtım yapılandırması ve yayına hazırlık devam ediyor.
 
 ## 3. Tamamlanan Bileşenler
 
@@ -542,51 +482,39 @@ Quality Agent:
 - İterasyon sınırlarını kontrol etmez.
 - Yayınlama onayı vermez.
 
-Bu sorumluluklar Orchestrator için planlanmıştır.
+Bu sorumluluklar geliştirilmiş Orchestrator tarafından iş akışı seviyesinde yönetilir. Quality Agent yalnızca değerlendirme ve geri bildirim üretir.
 
-## 4. Orchestrator: Planlanan Geliştirme
+## 4. Geliştirilen Orchestrator
 
-Orchestrator Agent, sıradaki ana bileşendir.
+Orchestrator; mevcut Research, Content, Image, Copyright ve Quality ajanlarını kendi alan mantıklarını tekrar etmeden koordine eder.
 
-Uzman ajanları koordine edecek ve genel iş akışını yönetecektir.
+Geliştirilen davranışlar:
 
-### Planlanan sorumluluklar
+- Veritabanında `OrchestratorWorkflow` kaydı oluşturur ve saklar.
+- Destinasyon Research, Content, isteğe bağlı Image, Copyright ve Quality aşamalarını koordine eder.
+- Tek bir Candidate Review bile bekliyorsa sonraki ajanları durdurur.
+- Bütün incelemeler sonuçlandığında Research'ü tekrar çalıştırmadan workflow'u devam ettirir.
+- Quality geri bildirimini yalnızca desteklenen Content Agent rotasına yönlendirir.
+- Content düzeltmesini tanımlı iterasyon sınırıyla kısıtlar.
+- Kritik Quality FAIL kararında iş akışını durdurur ve insan incelemesine aktarır.
+- Ajan sonuçlarını, geçişleri, mevcut aşamayı, iterasyonu, katalog kimliklerini ve insan inceleme ayrıntılarını checkpoint olarak saklar.
+- Eski RUNNING kayıtlarını ajanları otomatik tekrar çalıştırmadan insan incelemesine alır.
 
-- Ajan çalıştırmalarını başlatmak ve koordine etmek.
-- İş akışı durumunu ve geçişlerini yönetmek.
-- Yapılandırılmış geri bildirimi ilgili ajana yönlendirmek.
-- Sınırlı yeniden deneme ve iterasyon kurallarını uygulamak.
-- Ajan çalıştırma hatalarını ele almak.
-- İş akışı durdurma koşullarını uygulamak.
-- İnsan onay aşamalarını yönetmek.
-- İş akışı seviyesinde yürütme izlenebilirliği sağlamak.
+Eski workflow kurtarma mekanizması bilinçli olarak temkinlidir. Yalnızca ilk worker sürecinin artık çalışmadığı doğrulandıktan sonra çağrılmalıdır. Otomatik crash-resume değildir.
 
-### Planlanan geri bildirim döngüsü
+Başarılı tüm yollar insan incelemesinde sonlanır. ContentDraft `pending_review` durumunda kalır; görsel hakları değerlendirmesi yayın izni vermez; `publication_allowed=False` korunur.
 
-```mermaid
-flowchart TD
-    A[İş Akışını Başlat] --> B[Uzman Ajanı Çalıştır]
-    B --> C[Kalite Değerlendirmesi]
-    C --> D{Kalite Kararı}
+### Güncel yürütme sırası
 
-    D -->|PASS| E[İnsan İncelemesi]
-    D -->|REWORK| F{İterasyon Sınırına Ulaşıldı mı?}
-    F -->|Hayır| G[Yapılandırılmış Geri Bildirimi Yönlendir]
-    G --> B
-    F -->|Evet| H[Durdur ve Üst İncelemeye Aktar]
+1. Research Agent
+2. Candidate Review onay kapısı
+3. Content Agent
+4. İsteğe bağlı Image Agent
+5. Kanıt paketi bulunan adaylar için Copyright Agent
+6. Quality Agent
+7. Human Review
 
-    D -->|REVIEW| E
-    D -->|FAIL| H
-
-    E --> I{İnsan Kararı}
-    I -->|Onaylandı| J[Sonraki İş Akışı Aşamasına Geç]
-    I -->|Düzeltme Gerekli| G
-    I -->|Reddedildi| H
-```
-
-Bu diyagram planlanan iş akışını temsil eder. Henüz uygulanmış bir Orchestrator'ı tanımlamaz.
-
-Orchestrator, uzman ajanların verdiği kararları koordine edecektir. Ajanların kendi alanlarına ait sorumluluklarını devralmayacaktır.
+Quality kaynaklı otomatik düzeltme şu anda yalnızca Content Agent için desteklenir. Research, Image, Copyright ve karma rotalar körlemesine tekrar çalıştırılmaz; insan incelemesine aktarılır.
 
 ## 5. Test ve Doğrulama Kayıtları
 
@@ -613,84 +541,45 @@ Geliştirme sırasında ayrıca bildirilen kontroller:
 
 **Önemli:** Bu test sayıları farklı geliştirme kontrol noktalarına aittir. Güncel tam test paketi sonucu gibi değerlendirilmemeli ve birleştirilerek tek bir toplam test sayısı olarak sunulmamalıdır.
 
-Orchestrator uygulanana kadar tam entegrasyon ve uçtan uca test çalıştırması beklemededir.
+**Tam test paketi temel doğrulaması (9 Aralık 2026):** kullanıcı, bu commit'teki değişikliklerden önce `python manage.py test` komutunun 740 test ile başarılı tamamlandığını ve Django sistem kontrolünün temiz olduğunu bildirdi. Yeni hata-karantina ve recovery regresyon testleri henüz yerel olarak çalıştırılmadı. Bu commit doğrulanmadan önce odaklı Orchestrator testleri, tam `python manage.py test` paketi ve `python manage.py check` yeniden çalıştırılmalıdır.
 
 ## 6. Mevcut Sınırlamalar
 
-Mevcut aşamada bilinen ve bilinçli olarak korunan sınırlamalar:
+Aşağıdaki kısıtlamalar bilinçli olarak korunur ve açıkça belirtilmelidir:
 
-1. Orchestrator Agent henüz uygulanmamıştır.
-2. Uzman ajanlar henüz tam otomatik bir iş akışı tarafından koordine edilmemektedir.
-3. Quality Agent değerlendirmesi şu anda destinasyon içeriğine odaklanmaktadır.
-4. Quality geri bildiriminin yönlendirilmesi ve yeniden deneme yönetimi uygulanmamıştır.
-5. Tam iş akışı entegrasyonu ve uçtan uca testler beklemededir.
-6. Görsel hakları değerlendirmeleri hukuki görüş veya sahiplik kanıtı değildir.
-7. İnsan incelemesi gereklidir; otomatik yayınlama etkin değildir.
-8. Creator / Photographer Registry henüz uygulanmamıştır.
+1. Research ve Orchestrator iş akışları şu anda tüm DiscoveryRun türlerini değil, destinasyonları destekler.
+2. Quality değerlendirmesi destinasyon içeriğine odaklanır; görsel adayı ve tüm workflow için ayrı kalite motorları geliştirilmemiştir.
+3. Eski workflow kurtarma otomatik crash-resume değil, insan incelemesi için karantinaya almadır.
+4. Harici yan etki ile checkpoint kaydı arasındaki süreç kesintisi manuel uzlaştırma gerektirebilir.
+5. Otomatik Quality REWORK yalnızca Content hedefli rotalarda desteklenir; diğer rotalar insan incelemesine aktarılır.
+6. Görsel hakları değerlendirmeleri teknik kanıt değerlendirmesidir; hukuki görüş veya sahiplik kanıtı değildir.
+7. İnsan incelemesi zorunludur; otomatik yayınlama kapalıdır.
+8. Creator / Photographer Registry sonraki geliştirme aşamasıdır.
+9. Üretim dağıtımı için ortama özel veritabanı, dosya depolama, HTTPS, host ve operasyon yapılandırması gerekir.
 
-Bu sınırlamalar kalan geliştirme kapsamını tanımlar ve tamamlanmış özellikler gibi sunulmamalıdır.
+## 7. Son Denetim ve Yayın Kilometre Taşları
 
-## 7. Sonraki Geliştirme Kilometre Taşları
+### Kilometre Taşı 1 — Kapsamlı Son Denetim
 
-### Kilometre Taşı 1 — Dokümantasyonun Tamamlanması
+- Tüm ajan sınırlarını ve Orchestrator sözleşmelerini incelemek.
+- Workflow kalıcılığını, kurtarma davranışını ve yinelenen çalıştırma risklerini incelemek.
+- İnsan incelemesi ve yayın yasağı değişmezlerini doğrulamak.
+- Görsel hakları kanıtlarının temkinli işlenmesini incelemek.
+- Sağlayıcı yapılandırmasını, gizli anahtarları, bağımlılıkları ve operasyon ayarlarını incelemek.
+- Mimari, workflow, ajan ve ilerleme dokümanlarını uygulamayla tutarlı hâle getirmek.
+- Değişikliklerden sonra tam test paketini ve Django kontrollerini yeniden çalıştırmak.
 
-- Mimari dokümantasyonunu tamamlamak.
-- Ajan dokümantasyonlarını tamamlamak.
-- Güvenlik ve görsel hakları politikalarını belgelemek.
-- Mevcut uygulama durumunu ve sınırlamaları kaydetmek.
-- Dokümantasyon ile uygulama arasındaki tutarlılığı gözden geçirmek.
+### Kilometre Taşı 2 — Yayına Hazırlık
 
-### Kilometre Taşı 2 — Orchestrator Agent
-
-- Orchestrator sözleşmelerini tanımlamak.
-- Workflow context ve state yönetimini tasarlamak.
-- Ajan çalıştırma koordinasyonunu uygulamak.
-- Yapılandırılmış geri bildirim yönlendirmesini uygulamak.
-- Sınırlı yeniden deneme ve iterasyon kurallarını uygulamak.
-- Durdurma koşullarını ve hata yönetimini uygulamak.
-- İnsan onay aşamalarını korumak.
-
-### Kilometre Taşı 3 — Orchestrator Testleri
-
-- Sözleşme testleri.
-- İş akışı durum geçişi testleri.
-- Ajan yönlendirme testleri.
-- Geri bildirim eşleştirme testleri.
-- Yeniden deneme ve iterasyon sınırı testleri.
-- Hata kurtarma testleri.
-- İnsan onay aşaması testleri.
-
-### Kilometre Taşı 4 — Entegrasyon ve Uçtan Uca Doğrulama
-
-- Uzman ajanları Orchestrator üzerinden entegre etmek.
-- Tam destinasyon araştırma ve içerik iş akışını doğrulamak.
-- Görsel keşfi ve telif değerlendirmesi aktarımını doğrulamak.
-- Quality Agent geri bildirim yönlendirmesini doğrulamak.
-- İlgili tam test paketini çalıştırmak.
-- Django yapılandırmasını ve migration durumunu yeniden kontrol etmek.
-
-### Kilometre Taşı 5 — Yayına Hazırlık
-
-- Ana proje README dosyasını hazırlamak.
-- Türkçe proje dokümantasyonunu hazırlamak.
-- Lisans ve bağımlılık bilgilerini gözden geçirmek.
+- Ana README ve tekrarlanabilir kurulum yönergelerini tamamlamak.
+- Lisans ve bağımlılık bildirimlerini incelemek.
 - Uygun olduğunda CI kontrolleri eklemek.
-- Güvenlik ve operasyonel gereksinimleri incelemek.
 - Tekrarlanabilir bir İstanbul pilot demosu hazırlamak.
+- Depoyu gizli anahtarlar, üretilmiş dosyalar ve yayın artıkları açısından incelemek.
 
-### Kilometre Taşı 6 — Creator / Photographer Registry
+### Kilometre Taşı 3 — Creator / Photographer Registry
 
-Daha sonraki bir geliştirme aşamasında görsel üreticileri ve fotoğrafçılar için bir kayıt sistemi geliştirilecektir.
-
-Planlanan amaçları:
-
-- Görsel üreticisi ve fotoğrafçı bilgilerini korumak.
-- Orijinal kaynak referanslarını saklamak.
-- Atıf bilgilerinin görünürlüğünü desteklemek.
-- Üretici katkılarının keşfedilebilir olmasını sağlamak.
-- Gelecekteki üretici odaklı özellikler için temel oluşturmak.
-
-Bu özellik mevcut uygulama kapsamına dahil değildir.
+Daha sonraki bir geliştirme aşamasında görsel üreticileri ve fotoğrafçılar için kayıt sistemi geliştirilecektir. İlk sürümün mevcut kapsamına dahil değildir.
 
 ## 8. Yayına Hazırlık Durumu
 
@@ -698,20 +587,11 @@ Proje hâlen aktif geliştirme aşamasındadır.
 
 Uzman ajanların tek tek tamamlanması, çoklu ajan iş akışının üretim ortamına hazır olduğu anlamına gelmez.
 
-Herkese açık bir sürümden önce aşağıdaki çalışmalar gereklidir:
-
-- Orchestrator geliştirmesi.
-- Tam iş akışı entegrasyonu.
-- Uçtan uca doğrulama.
-- Dokümantasyon ve depo incelemesi.
-- Güvenlik ve bağımlılık incelemesi.
-- Yayın ve lisans hazırlığı.
-
-Herkese açık yayın ve proje tanıtımı, başarılı doğrulama ve açık bir yayın kararı sonrasında gerçekleştirilmelidir.
+Herkese açık yayın öncesinde mevcut son denetimin, dokümantasyon uyumunun, güvenlik ve bağımlılık incelemesinin, lisans kararının ve yayın hazırlığının tamamlanması gerekir. Bu adımlar ve açık yayın kararı tamamlanana kadar depo private kalacaktır.
 
 ## 9. Projenin Mevcut Yönü
 
-Öncelik, Orchestrator Agent geliştirmesini tamamlamak ve tüm iş akışını doğrulamaktır.
+Öncelik, son denetimi tamamlamak ve depo dokümantasyonunu doğrulanmış uygulamayla tutarlı hâle getirmektir.
 
 Proje yalnızca yapay zekâ modellerinin kullanımını göstermeyi hedeflememektedir. Güvenilir bir yapay zekâ destekli sistem oluşturmak için gereken mühendislik pratiklerine odaklanmaktadır:
 

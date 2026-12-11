@@ -144,6 +144,28 @@ class CandidateGeneratorTests(TestCase):
             "government",
         )
 
+    def test_academic_and_encyclopedia_source_types_are_preserved(self):
+        source_type_cases = (
+            (
+                DiscoverySourceResult.SourceType.ACADEMIC,
+                "academic",
+            ),
+            (
+                DiscoverySourceResult.SourceType.ENCYCLOPEDIA,
+                "encyclopedia",
+            ),
+        )
+
+        for source_type, expected in source_type_cases:
+            with self.subTest(source_type=source_type):
+                self.source.source_type = source_type
+                self.source.save(update_fields=["source_type"])
+
+                result = self.generate()
+                evidence = result.candidates[0]["evidences"][0]
+
+                self.assertEqual(evidence["source_type"], expected)
+
     def test_source_reliability_is_taken_from_evaluated_source(self):
         result = self.generate()
 
@@ -151,7 +173,7 @@ class CandidateGeneratorTests(TestCase):
 
         self.assertEqual(
             evidence["reliability_score"],
-            0.95,
+            Decimal("0.950"),
         )
 
     def test_llm_cannot_assign_source_reliability_criterion(self):
@@ -346,7 +368,7 @@ class CandidateGeneratorTests(TestCase):
             "LLM bağlantı hatası"
         )
 
-        with self.assertRaises(CandidateGenerationError):
+        with self.assertRaises(CandidateGenerationError) as context:
             generate_candidates(
                 llm_client=self.llm_client,
                 subject="Galata Kulesi",
@@ -355,6 +377,8 @@ class CandidateGeneratorTests(TestCase):
                 item_type="destination",
                 sources=[self.source],
             )
+
+        self.assertIn("RuntimeError: LLM bağlantı hatası", str(context.exception))
 
     def test_generator_does_not_create_catalog_records(self):
         result = self.generate()
@@ -383,7 +407,7 @@ class OpenAIJSONClientTests(TestCase):
 
         openai_mock.assert_called_once_with(
             api_key="test-api-key",
-            max_retries=0,
+            max_retries=2,
             timeout=45,
         )
 
@@ -501,11 +525,13 @@ class OpenAIJSONClientTests(TestCase):
 
         client = OpenAIJSONClient()
 
-        with self.assertRaises(OpenAIResponseError):
+        with self.assertRaises(OpenAIResponseError) as context:
             client.generate_json(
                 "System prompt",
                 "User prompt",
             )
+
+        self.assertIn("RuntimeError: Simulated API error", str(context.exception))
 
     @patch.dict(os.environ, {"OPENAI_API_KEY": "test-api-key"})
     @patch(

@@ -115,6 +115,14 @@ def collect_sources(
     collection = SourceCollectionResult()
 
     with transaction.atomic():
+        # Serialize source insertion for this DiscoveryRun on database
+        # backends that support row-level locks. The Research Agent's
+        # atomic run claim protects the normal pipeline path.
+        locked_run = DiscoveryRun.objects.select_for_update().get(
+            pk=discovery_run.pk
+        )
+        seen_sources = {}
+
         for item in results:
             if not isinstance(item, dict):
                 collection.skipped_count += 1
@@ -126,6 +134,29 @@ def collect_sources(
                 collection.skipped_count += 1
                 continue
 
+            source_url = source_url.strip()
+
+            # A repeated URL in the same Tavily response is represented once.
+            if source_url in seen_sources:
+                collection.skipped_count += 1
+                continue
+
+            # Reuse a source saved by an earlier attempt of the same run,
+            # even if the provider no longer returns content for that URL.
+            existing_source = (
+                DiscoverySourceResult.objects.filter(
+                    discovery_run=locked_run,
+                    source_url=source_url,
+                )
+                .order_by("pk")
+                .first()
+            )
+            if existing_source is not None:
+                seen_sources[source_url] = existing_source
+                collection.sources.append(existing_source)
+                collection.skipped_count += 1
+                continue
+
             source_content = get_source_content(item)
 
             if source_content is None:
@@ -133,10 +164,10 @@ def collect_sources(
                 continue
 
             source = DiscoverySourceResult(
-                discovery_run=discovery_run,
+                discovery_run=locked_run,
                 provider="tavily",
                 search_query=query.strip(),
-                source_url=source_url.strip(),
+                source_url=source_url,
                 source_title=(item.get("title") or "")[:500],
                 content=source_content,
                 provider_score=normalize_provider_score(
@@ -155,6 +186,7 @@ def collect_sources(
                 ) from exc
 
             collection.sources.append(source)
+            seen_sources[source_url] = source
             collection.created_count += 1
 
     return collection

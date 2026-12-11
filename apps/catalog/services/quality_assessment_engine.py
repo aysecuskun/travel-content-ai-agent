@@ -6,9 +6,9 @@ Does not regenerate content, recalculate source reliability or authorize
 publication. The Orchestrator owns routing and retry decisions.
 """
 
-import uuid
 import re
 import unicodedata
+import uuid
 
 from apps.catalog.contracts.quality.quality_assessment import (
     QUALITY_AGENT_NAME,
@@ -21,11 +21,10 @@ from apps.catalog.contracts.quality.quality_assessment import (
 )
 
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.2.0"
 
 CONTENT_FIELDS = (
     "story",
-    "legends",
     "why_visit",
     "visitor_tips",
 )
@@ -269,7 +268,10 @@ def _evaluate_content_section(
         normalized_quote = _normalize_text(quote)
         normalized_source_content = _normalize_text(source.content)
 
-        if not normalized_quote or normalized_quote not in normalized_source_content:
+        if (
+            not normalized_quote
+            or normalized_quote not in normalized_source_content
+        ):
             invalid_references.append(citation_ref)
             continue
 
@@ -472,23 +474,16 @@ def assess_destination_content(
             checks,
             check_name="research_source_diversity",
             category="RESEARCH",
-            status="UNKNOWN",
+            status="NOT_APPLICABLE",
             reason=(
-                "İçerikte iki farklı kaynak URL'si doğrulanamadı."
+                "İçerik kalitesi için sabit bir asgari kaynak URL sayısı "
+                "aranmıyor. Kullanılan kaynakların kimliği ve alıntı "
+                "eşleşmeleri bölüm bazında doğrulanıyor."
             ),
-            evidence_refs=[f"content_draft:{content_draft.pk}"],
-        )
-        _add_finding(
-            findings,
-            finding_code="RESEARCH_INSUFFICIENT_SOURCE_DIVERSITY",
-            category="RESEARCH",
-            severity="MEDIUM",
-            description=(
-                "İçeriğin kaynak çeşitliliği yeterince doğrulanamadı. "
-                "Araştırma kapsamının insan tarafından incelenmesi gerekiyor."
-            ),
-            affected_agent="research_agent",
-            evidence_refs=[f"content_draft:{content_draft.pk}"],
+            evidence_refs=[
+                f"source_url:{url}"
+                for url in sorted(all_used_source_urls)
+            ],
         )
 
     high_findings = [

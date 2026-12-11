@@ -8,6 +8,7 @@ from apps.catalog.models import (
     ImageSearchRun,
     ImageCopyrightReview,
     ImageLicensePolicyEvaluation,
+    ImageRightsVerification,
 )
 from apps.catalog.services.images.copyright_review_service import (
     review_image_copyright,
@@ -96,6 +97,48 @@ class ImageCandidateExportEligibilityTests(TestCase):
                 self.candidate.get_rights_metadata_snapshot()
             ),
         )
+
+    def create_accept_verification(self):
+        return ImageRightsVerification.objects.create(
+            image_candidate=self.candidate,
+            decision=ImageRightsVerification.Decision.ACCEPT,
+            verifier_name="test-verifier",
+            verifier_version="1.0",
+            policy_version="1.0",
+            metadata_snapshot=self.candidate.get_rights_metadata_snapshot(),
+            evidence_snapshot=[],
+            checks={},
+            reasons=[],
+        )
+
+    def test_explicit_approved_review_is_required_when_all_other_gates_pass(self):
+        self.create_policy_evaluation(
+            ImageLicensePolicyEvaluation.Decision.ACCEPT
+        )
+        self.create_accept_verification()
+        self.candidate.copyright_reviews.all().delete()
+
+        # Policy ACCEPT, technical ACCEPT, permissions, metadata and
+        # candidate status are all valid; only the human review is absent.
+        self.assertEqual(
+            self.candidate.copyright_status,
+            ImageCandidate.CopyrightStatus.APPROVED,
+        )
+        self.assertFalse(self.candidate.is_eligible_for_export)
+
+    def test_latest_rejection_blocks_export_after_previous_approval(self):
+        self.create_policy_evaluation(
+            ImageLicensePolicyEvaluation.Decision.ACCEPT
+        )
+        self.create_accept_verification()
+        review_image_copyright(
+            image_candidate=self.candidate,
+            reviewed_by=self.reviewer,
+            decision=ImageCopyrightReview.Decision.REJECTED,
+            review_note="Yeni incelemede kullanım riski tespit edildi.",
+        )
+        self.candidate.refresh_from_db()
+        self.assertFalse(self.candidate.is_eligible_for_export)
 
     def test_review_decision_blocks_export_even_with_human_approval(self):
         """
@@ -292,17 +335,17 @@ class ImageCandidateExportEligibilityTests(TestCase):
                 decision=ImageCopyrightReview.Decision.APPROVED,
                 review_note="Yetki kontrolü testi.",
             )
-def test_old_policy_version_blocks_export(self):
-    ImageLicensePolicyEvaluation.objects.create(
-        image_candidate=self.candidate,
-        policy_code="cc-by-sa-4.0",
-        policy_version="0.0.0",
-        decision=ImageLicensePolicyEvaluation.Decision.ACCEPT,
-        commercial_use_allowed=True,
-        modification_allowed=True,
-        attribution_required=True,
-        reasons=["Eski politika sürümü testi."],
-        metadata_snapshot=self.candidate.get_rights_metadata_snapshot(),
-    )
+    def test_old_policy_version_blocks_export(self):
+        ImageLicensePolicyEvaluation.objects.create(
+            image_candidate=self.candidate,
+            policy_code="cc-by-sa-4.0",
+            policy_version="0.0.0",
+            decision=ImageLicensePolicyEvaluation.Decision.ACCEPT,
+            commercial_use_allowed=True,
+            modification_allowed=True,
+            attribution_required=True,
+            reasons=["Eski politika sürümü testi."],
+            metadata_snapshot=self.candidate.get_rights_metadata_snapshot(),
+        )
 
-    self.assertFalse(self.candidate.is_eligible_for_export)
+        self.assertFalse(self.candidate.is_eligible_for_export)

@@ -123,7 +123,6 @@ class ImagePipelineIntegrationTests(TestCase):
 
         session = Mock()
         session.get.return_value = response
-      
 
         mock_session_class.return_value = session
 
@@ -149,13 +148,12 @@ class ImagePipelineIntegrationTests(TestCase):
 
         self.assertFalse(candidate.selected_for_use)
 
-        # 3. Hem sağlayıcı metadata kanıtı hem kaynak sayfası
-        # kanıtı kaydedilmiş olmalı.
+        # 3. Beş kanıt kategorisinin ayrı kayıtları bulunmalı.
         evidence_records = ImageRightsEvidence.objects.filter(
             image_candidate=candidate,
         )
 
-        self.assertEqual(evidence_records.count(), 2)
+        self.assertEqual(evidence_records.count(), 5)
 
         provider_evidence = evidence_records.get(
             evidence_type=(
@@ -169,6 +167,24 @@ class ImagePipelineIntegrationTests(TestCase):
             ),
         )
 
+        license_evidence = evidence_records.get(
+            evidence_type=(
+                ImageRightsEvidence.EvidenceType.LICENSE_TERMS
+            ),
+        )
+
+        author_evidence = evidence_records.get(
+            evidence_type=(
+                ImageRightsEvidence.EvidenceType.AUTHOR_PROFILE
+            ),
+        )
+
+        permission_evidence = evidence_records.get(
+            evidence_type=(
+                ImageRightsEvidence.EvidenceType.EXPLICIT_PERMISSION
+            ),
+        )
+
         self.assertEqual(
             provider_evidence.collection_status,
             ImageRightsEvidence.CollectionStatus.COLLECTED,
@@ -179,28 +195,44 @@ class ImagePipelineIntegrationTests(TestCase):
             ImageRightsEvidence.CollectionStatus.COLLECTED,
         )
 
+        self.assertEqual(
+            license_evidence.collection_status,
+            ImageRightsEvidence.CollectionStatus.UNAVAILABLE,
+        )
+
+        self.assertEqual(
+            author_evidence.collection_status,
+            ImageRightsEvidence.CollectionStatus.UNAVAILABLE,
+        )
+
+        self.assertEqual(
+            permission_evidence.collection_status,
+            ImageRightsEvidence.CollectionStatus.UNAVAILABLE,
+        )
+
+        # 4. Toplanan kanıtların hash değerleri bulunmalı.
         self.assertTrue(provider_evidence.content_sha256)
         self.assertTrue(provider_evidence.evidence_sha256)
 
         self.assertTrue(source_evidence.content_sha256)
         self.assertTrue(source_evidence.evidence_sha256)
 
-        # 4. Kaynak sayfası HTTP üzerinden alınmış olmalı.
+        # 5. Kaynak sayfası HTTP üzerinden alınmış olmalı.
         session.get.assert_called_once()
 
         self.assertFalse(
             session.get.call_args.kwargs["allow_redirects"]
         )
 
-        # 5. Lisans politikası değerlendirmesi kaydedilmiş olmalı.
+        # 6. Lisans politikası değerlendirmesi kaydedilmiş olmalı.
         self.assertTrue(
             ImageLicensePolicyEvaluation.objects.filter(
                 image_candidate=candidate,
             ).exists()
         )
 
-        # 6. Hak doğrulama servisi çalışmış ve denetim kaydı
-        # oluşturulmuş olmalı.
+        # 7. Hak doğrulama servisi çalışmış ve denetim kaydı
+        # oluşturmuş olmalı.
         verification = ImageRightsVerification.objects.get(
             image_candidate=candidate,
         )
@@ -210,14 +242,14 @@ class ImagePipelineIntegrationTests(TestCase):
             ImageRightsVerification.Decision.REVIEW,
         )
 
-        # 7. Otomatik ACCEPT kapalı olduğu için aday
+        # 8. Otomatik ACCEPT kapalı olduğu için aday
         # yayınlanabilir duruma gelmemeli.
         candidate.refresh_from_db()
 
         self.assertFalse(candidate.is_eligible_for_export)
         self.assertFalse(candidate.selected_for_use)
 
-        # 8. Arama servisi sağlayıcı sınırını gerçekten çağırmış olmalı.
+        # 9. Arama servisi sağlayıcı sınırını gerçekten çağırmış olmalı.
         client.search_images.assert_called_once()
 
         # Sonuç nesnesi de servis tarafından döndürülmeli.

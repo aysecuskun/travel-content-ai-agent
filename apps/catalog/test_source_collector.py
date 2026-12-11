@@ -1,3 +1,4 @@
+
 from django.utils import timezone
 import os
 from decimal import Decimal
@@ -90,6 +91,125 @@ class SourceCollectorTests(TestCase):
             query="Galata Kulesi İstanbul",
             max_results=5,
             search_depth="basic",
+        )
+
+    @patch(
+        "apps.catalog.services.research.source_collector.TavilySearchClient"
+    )
+    def test_duplicate_urls_in_one_response_are_saved_once(
+        self,
+        mock_client_class,
+    ):
+        mock_client = mock_client_class.return_value
+        mock_client.search.return_value = {
+            "results": [
+                self.create_tavily_result(),
+                self.create_tavily_result(
+                    title="Aynı URL için ikinci sonuç",
+                    content="İkinci sonuç içeriği.",
+                ),
+            ]
+        }
+
+        result = collect_sources(
+            self.discovery_run,
+            "Galata Kulesi",
+        )
+
+        self.assertEqual(result.created_count, 1)
+        self.assertEqual(result.skipped_count, 1)
+        self.assertEqual(len(result.sources), 1)
+        self.assertEqual(
+            DiscoverySourceResult.objects.filter(
+                discovery_run=self.discovery_run,
+            ).count(),
+            1,
+        )
+
+    @patch(
+        "apps.catalog.services.research.source_collector.TavilySearchClient"
+    )
+    def test_retry_reuses_existing_source_for_same_run_and_url(
+        self,
+        mock_client_class,
+    ):
+        mock_client = mock_client_class.return_value
+        mock_client.search.side_effect = [
+            {
+                "results": [self.create_tavily_result()]
+            },
+            {
+                "results": [
+                    self.create_tavily_result(
+                        content="",
+                        raw_content="",
+                    )
+                ]
+            },
+        ]
+
+        first_result = collect_sources(
+            self.discovery_run,
+            "Galata Kulesi",
+        )
+        second_result = collect_sources(
+            self.discovery_run,
+            "Galata Kulesi",
+        )
+
+        self.assertEqual(first_result.created_count, 1)
+        self.assertEqual(second_result.created_count, 0)
+        self.assertEqual(second_result.skipped_count, 1)
+        self.assertEqual(len(second_result.sources), 1)
+        self.assertEqual(
+            second_result.sources[0].pk,
+            first_result.sources[0].pk,
+        )
+        self.assertEqual(
+            DiscoverySourceResult.objects.filter(
+                discovery_run=self.discovery_run,
+            ).count(),
+            1,
+        )
+
+    @patch(
+        "apps.catalog.services.research.source_collector.TavilySearchClient"
+    )
+    def test_same_url_is_allowed_in_a_different_discovery_run(
+        self,
+        mock_client_class,
+    ):
+        another_run = DiscoveryRun.objects.create(
+            name="İkinci Galata Araştırması",
+            item_type=DiscoveryRun.ItemType.DESTINATION,
+            country="Türkiye",
+            city="İstanbul",
+        )
+        mock_client = mock_client_class.return_value
+        mock_client.search.return_value = {
+            "results": [self.create_tavily_result()]
+        }
+
+        first_result = collect_sources(
+            self.discovery_run,
+            "Galata Kulesi",
+        )
+        second_result = collect_sources(
+            another_run,
+            "Galata Kulesi",
+        )
+
+        self.assertEqual(first_result.created_count, 1)
+        self.assertEqual(second_result.created_count, 1)
+        self.assertNotEqual(
+            first_result.sources[0].pk,
+            second_result.sources[0].pk,
+        )
+        self.assertEqual(
+            DiscoverySourceResult.objects.filter(
+                source_url="https://example.com/galata",
+            ).count(),
+            2,
         )
 
     @patch(
@@ -482,15 +602,27 @@ class ResearchPipelineTests(TestCase):
     ):
         first_source = self.create_source()
         second_source = self.create_source(
-            source_url="https://example.com/galata-history",
+            source_url="https://kultur.gov.tr/galata-history",
             source_title="Galata Kulesi Tarihi",
             content="Galata Kulesi'nin tarihçesi.",
         )
 
-        mock_collect_sources.return_value = self.create_collection([
-            first_source,
-            second_source,
-        ])
+        mock_collect_sources.side_effect = [
+            self.create_collection([
+                first_source,
+                second_source,
+            ]),
+            SimpleNamespace(
+                sources=[first_source, second_source],
+                created_count=0,
+                skipped_count=2,
+            ),
+            SimpleNamespace(
+                sources=[first_source, second_source],
+                created_count=0,
+                skipped_count=2,
+            ),
+        ]
 
         mock_client = mock_client_class.return_value
         mock_client.extract.return_value = {

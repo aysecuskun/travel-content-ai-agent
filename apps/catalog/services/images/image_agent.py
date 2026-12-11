@@ -38,7 +38,7 @@ from apps.catalog.services.images.image_downloader import (
 
 
 IMAGE_AGENT_NAME = "image_agent"
-IMAGE_AGENT_VERSION = "0.2.0"
+IMAGE_AGENT_VERSION = "0.2.1"
 
 
 class ImageAgentError(Exception):
@@ -161,7 +161,12 @@ class ImageAgent:
         *,
         download_image: bool = False,
     ) -> ImageAgentCandidateResult:
-        """Build a package using the verification already created by search."""
+        """Build a current package, refreshing verification after download.
+
+        A successful download changes the candidate's content hash, which is
+        part of its rights metadata snapshot. Reverify that updated state
+        before creating the Copyright Agent handoff package.
+        """
 
         verification = self._get_latest_verification(candidate)
 
@@ -172,18 +177,6 @@ class ImageAgent:
                 decision=None,
                 evidence_package=None,
                 error="Aday için hak doğrulama kaydı bulunamadı.",
-            )
-
-        try:
-            evidence_package = build_image_evidence_package(candidate)
-
-        except ImageEvidencePackageBuilderError as exc:
-            return ImageAgentCandidateResult(
-                candidate_id=candidate.pk,
-                verification_id=verification.pk,
-                decision=verification.decision,
-                evidence_package=None,
-                error=f"Evidence Package oluşturulamadı: {exc}",
             )
 
         download_result = None
@@ -200,6 +193,43 @@ class ImageAgent:
                 download_error = (
                     f"Görsel indirme işlemi başarısız: {exc}"
                 )
+
+            if download_result is not None:
+                # The downloaded file hash becomes part of the candidate's
+                # rights metadata. Refresh and verify that new state before
+                # building the package consumed by Copyright Agent.
+                candidate.refresh_from_db()
+
+                try:
+                    verification = verify_image_rights(candidate)
+                except Exception as exc:
+                    return ImageAgentCandidateResult(
+                        candidate_id=candidate.pk,
+                        verification_id=None,
+                        decision=None,
+                        evidence_package=None,
+                        download_result=download_result,
+                        error=(
+                            "İndirilen görselin güncel metadata bilgileri "
+                            "için hak doğrulaması yenilenemedi: "
+                            f"{exc}"
+                        ),
+                        download_error=download_error,
+                    )
+
+        try:
+            evidence_package = build_image_evidence_package(candidate)
+
+        except ImageEvidencePackageBuilderError as exc:
+            return ImageAgentCandidateResult(
+                candidate_id=candidate.pk,
+                verification_id=verification.pk,
+                decision=verification.decision,
+                evidence_package=None,
+                download_result=download_result,
+                error=f"Evidence Package oluşturulamadı: {exc}",
+                download_error=download_error,
+            )
 
         return ImageAgentCandidateResult(
             candidate_id=candidate.pk,
