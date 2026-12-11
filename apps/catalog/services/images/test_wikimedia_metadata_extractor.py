@@ -317,3 +317,128 @@ class WikimediaMetadataExtractorTests(SimpleTestCase):
             result["claims"]["missing_fields"],
             [],
         )
+
+    # Regression tests for real Wikimedia metadata issues.
+
+    def test_commons_redlink_preserves_creator_name_without_profile_url(self):
+        html = """
+        <html>
+        <body>
+            <div class="fileinfotpl_artist">
+                <a href="/w/index.php?title=User:Berk.izer&action=edit&redlink=1">
+                    User:Berk.izer
+                </a>
+            </div>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        creators = result["claims"]["creators"]
+
+        self.assertEqual(len(creators), 1)
+        self.assertEqual(
+            creators[0]["name_or_credit"],
+            "User:Berk.izer",
+        )
+        self.assertEqual(creators[0]["links"], [])
+
+        self.assertEqual(
+            result["claims"]["file_information"]["creator"],
+            "User:Berk.izer",
+        )
+
+    def test_commons_edit_url_preserves_creator_name_without_profile_url(self):
+        html = """
+        <html>
+        <body>
+            <div class="fileinfotpl_artist">
+                <a href="/w/index.php?title=User:Photographer&action=edit">
+                    Photographer
+                </a>
+            </div>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        creators = result["claims"]["creators"]
+
+        self.assertEqual(len(creators), 1)
+        self.assertEqual(
+            creators[0]["name_or_credit"],
+            "Photographer",
+        )
+        self.assertEqual(creators[0]["links"], [])
+
+    def test_extracts_creator_from_commons_table_id(self):
+        html = """
+        <html>
+        <body>
+            <table>
+                <tr>
+                    <td id="fileinfotpl_aut">Author</td>
+                    <td>Vadim Zhivotovsky</td>
+                </tr>
+            </table>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["file_information"]["creator"],
+            "Vadim Zhivotovsky",
+        )
+
+        self.assertEqual(
+            result["claims"]["creators"],
+            [{
+                "name_or_credit": "Vadim Zhivotovsky",
+                "links": [],
+            }],
+        )
+
+    def test_machine_readable_creation_date_is_preferred(self):
+        html = """
+        <html>
+        <body>
+            <div class="fileinfotpl_date">
+                <time datetime="2008-09-16">
+                    16 September 2008
+                </time>
+            </div>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertEqual(
+            result["claims"]["file_information"]["creation_date"],
+            "2008-09-16",
+        )
+
+    def test_implausible_creation_date_is_not_returned(self):
+        html = """
+        <html>
+        <body>
+            <div class="fileinfotpl_date">0528</div>
+        </body>
+        </html>
+        """
+
+        result = extract_wikimedia_metadata(html)
+
+        self.assertNotIn(
+            "creation_date",
+            result["claims"]["file_information"],
+        )
+
+        self.assertIn(
+            "creation_date",
+            result["claims"]["missing_fields"],
+        )

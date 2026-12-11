@@ -6,13 +6,15 @@ requests, determine legal ownership, validate license compatibility,
 or approve image candidates.
 """
 
+import re
+from datetime import date, datetime
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 
 EXTRACTOR_NAME = "wikimedia_metadata_extractor"
-EXTRACTOR_VERSION = "1.0.1"
+EXTRACTOR_VERSION = "1.1.0"
 
 COMMONS_BASE_URL = "https://commons.wikimedia.org"
 
@@ -24,6 +26,8 @@ ALLOWED_HOSTS = {
     "upload.wikimedia.org",
     "creativecommons.org",
     "www.creativecommons.org",
+    "gnu.org",
+    "www.gnu.org",
 }
 
 LICENSE_CONTAINER_CLASSES = {
@@ -36,6 +40,7 @@ LICENSE_FIELD_CLASSES = {
     "licensetpl_long": "license_description",
     "licensetpl_attr": "attribution_required",
     "licensetpl_attr_req": "attribution_required",
+    "licensetpl_link_req": "license_link_required",
 }
 
 FILE_FIELD_CLASSES = {
@@ -45,6 +50,18 @@ FILE_FIELD_CLASSES = {
     "fileinfotpl_artist": "creator",
     "fileinfotpl_creator": "creator",
     "fileinfotpl_permission": "permission",
+    "fileinfotpl_copyright": "copyright",
+    "fileinfotpl_credit": "credit",
+    "fileinfotpl_object_location": "location",
+}
+
+FILE_FIELD_IDS = {
+    "fileinfotpl_desc": "description",
+    "fileinfotpl_src": "source",
+    "fileinfotpl_date": "creation_date",
+    "fileinfotpl_aut": "creator",
+    "fileinfotpl_artist": "creator",
+    "fileinfotpl_creator": "creator",
     "fileinfotpl_copyright": "copyright",
     "fileinfotpl_credit": "credit",
     "fileinfotpl_object_location": "location",
@@ -64,6 +81,7 @@ class _Element:
         self.parent = parent
         self.children = []
         self.text_parts = []
+        self.content = []
 
     @property
     def classes(self):
@@ -71,6 +89,19 @@ class _Element:
 
     @property
     def text(self):
+        """Return descendant text in original HTML document order."""
+
+        if self.content:
+            parts = []
+
+            for item in self.content:
+                if isinstance(item, str):
+                    parts.append(item)
+                else:
+                    parts.append(item.text)
+
+            return _clean_text(" ".join(parts))
+
         parts = list(self.text_parts)
 
         for child in self.children:
@@ -114,7 +145,9 @@ class _CommonsHTMLParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         parent = self.stack[-1]
         element = _Element(tag, attrs, parent)
+
         parent.children.append(element)
+        parent.content.append(element)
 
         if tag == "meta":
             self.meta_tags.append(element)
@@ -128,7 +161,9 @@ class _CommonsHTMLParser(HTMLParser):
     def handle_startendtag(self, tag, attrs):
         parent = self.stack[-1]
         element = _Element(tag, attrs, parent)
+
         parent.children.append(element)
+        parent.content.append(element)
 
         if tag == "meta":
             self.meta_tags.append(element)
@@ -144,7 +179,9 @@ class _CommonsHTMLParser(HTMLParser):
 
     def handle_data(self, data):
         if self.stack:
-            self.stack[-1].text_parts.append(data)
+            current = self.stack[-1]
+            current.text_parts.append(data)
+            current.content.append(data)
 
 
 def _clean_text(value):
@@ -155,15 +192,81 @@ def _clean_text(value):
     return " ".join(value.split()).strip()[:MAX_FIELD_LENGTH]
 
 
-def _normalize_url(value, base_url=COMMONS_BASE_URL):
-    """Normalize only URLs from explicitly allowed hosts."""
+def _is_plausible_creation_date(value):
+    """Accept recognizable dates and reject arbitrary historical numbers."""
 
     value = _clean_text(value)
 
     if not value:
-        return ""
+        return False
 
-    if any(character.isspace() for character in value):
+    normalized = re.sub(
+        r"^(?:taken|created|published)\s+on\s+",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
+
+    # ISO year, year-month, date, or datetime.
+    iso_match = re.fullmatch(
+        r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:[T ](.+))?",
+        normalized,
+    )
+
+    if iso_match:
+        year_text, month_text, day_text, time_text = iso_match.groups()
+        year = int(year_text)
+
+        if not 1800 <= year <= 2100:
+            return False
+
+        month = int(month_text) if month_text else 1
+        day = int(day_text) if day_text else 1
+
+        try:
+            date(year, month, day)
+        except ValueError:
+            return False
+
+        if time_text:
+            if not month_text or not day_text:
+                return False
+
+            iso_datetime = f"{year:04d}-{month:02d}-{day:02d}T{time_text}"
+            iso_datetime = iso_datetime.replace("Z", "+00:00")
+
+            try:
+                datetime.fromisoformat(iso_datetime)
+            except ValueError:
+                return False
+
+        return True
+
+    # Common human-readable Commons date formats.
+    formats = (
+        "%d %B %Y",
+        "%d %b %Y",
+        "%B %d, %Y",
+        "%b %d, %Y",
+        "%Y",
+    )
+
+    for date_format in formats:
+        try:
+            parsed = datetime.strptime(normalized, date_format)
+            return 1800 <= parsed.year <= 2100
+        except ValueError:
+            continue
+
+    return False
+
+
+def _normalize_url(value, base_url=COMMONS_BASE_URL):
+    """Normalize URLs only when their host and scheme are allowed."""
+
+    value = _clean_text(value)
+
+    if not value or any(character.isspace() for character in value):
         return ""
 
     absolute_url = urljoin(base_url, value)
@@ -190,6 +293,41 @@ def _normalize_url(value, base_url=COMMONS_BASE_URL):
         return ""
 
     return absolute_url
+
+
+def _is_commons_redlink_or_edit_url(value):
+    """Identify Commons URLs that are not usable creator profile pages."""
+
+    normalized = _normalize_url(value)
+
+    if not normalized:
+        return False
+
+    parsed = urlsplit(normalized)
+
+    if parsed.hostname.lower() != "commons.wikimedia.org":
+        return False
+
+    query = parse_qs(parsed.query)
+
+    if query.get("redlink") == ["1"]:
+        return True
+
+    return (
+        parsed.path.rstrip("/") == "/w/index.php"
+        and query.get("action") == ["edit"]
+    )
+
+
+def _normalize_creator_profile_url(value):
+    """Return a usable creator profile URL, excluding Commons redlinks."""
+
+    normalized = _normalize_url(value)
+
+    if not normalized or _is_commons_redlink_or_edit_url(normalized):
+        return ""
+
+    return normalized
 
 
 def _get_meta_value(parser, *names):
@@ -238,6 +376,102 @@ def _find_class_values(root, class_mapping):
     return result
 
 
+def _find_elements_by_id(root, element_id):
+    return [
+        element
+        for element in root.descendants()
+        if element.attrs.get("id") == element_id
+    ]
+
+
+def _get_next_element_sibling(element):
+    """Return the next element sibling, ignoring text nodes."""
+
+    parent = element.parent
+
+    if parent is None:
+        return None
+
+    try:
+        index = parent.children.index(element)
+    except ValueError:
+        return None
+
+    for sibling in parent.children[index + 1:]:
+        return sibling
+
+    return None
+
+
+def _get_element_value(element):
+    """Prefer machine-readable date values when available."""
+
+    if element is None:
+        return ""
+
+    if element.tag == "time":
+        datetime_value = _clean_text(element.attrs.get("datetime"))
+
+        if datetime_value:
+            return datetime_value
+
+    for child in element.descendants():
+        if child.tag == "time":
+            datetime_value = _clean_text(
+                child.attrs.get("datetime")
+            )
+
+            if datetime_value:
+                return datetime_value
+
+    return element.text
+
+
+def _extract_file_information(root):
+    """Extract file fields from legacy classes and Commons table IDs."""
+
+    result = {}
+
+    # Class-based fields. For dates, prefer a machine-readable <time> value.
+    for element in root.descendants():
+        for class_name, field_name in FILE_FIELD_CLASSES.items():
+            if class_name not in element.classes:
+                continue
+
+            if field_name in result:
+                continue
+
+            value = (
+                _get_element_value(element)
+                if field_name == "creation_date"
+                else element.text
+            )
+
+            if value:
+                result[field_name] = value
+
+    # Table-ID fallback for layouts that do not use the legacy classes.
+    for field_id, field_name in FILE_FIELD_IDS.items():
+        if field_name in result:
+            continue
+
+        for label_element in _find_elements_by_id(root, field_id):
+            value_element = _get_next_element_sibling(label_element)
+            value = _get_element_value(value_element)
+
+            if value:
+                result[field_name] = value
+                break
+
+    if (
+        result.get("creation_date")
+        and not _is_plausible_creation_date(result["creation_date"])
+    ):
+        result.pop("creation_date", None)
+
+    return result
+
+
 def _extract_links(root):
     links = []
 
@@ -261,11 +495,73 @@ def _extract_links(root):
     return links
 
 
+def _has_nested_license_container(element):
+    """Avoid treating an outer wrapper as an additional license."""
+
+    for child in element.descendants():
+        if (
+            child.classes & LICENSE_CONTAINER_CLASSES
+            and "licensetpl_short" in {
+                descendant_class
+                for descendant in child.descendants()
+                for descendant_class in descendant.classes
+            }
+        ):
+            return True
+
+    return False
+
+
+def _extract_license_link(element):
+    """Prefer the explicit license-link field and its actual URL."""
+
+    for child in [element, *element.descendants()]:
+        if "licensetpl_link" not in child.classes:
+            continue
+
+        if child.tag == "a":
+            value = _normalize_url(child.attrs.get("href"))
+
+            if value:
+                return value
+
+        value = _normalize_url(child.text)
+
+        if value:
+            return value
+
+    for child in [element, *element.descendants()]:
+        if child.tag != "a":
+            continue
+
+        normalized = _normalize_url(child.attrs.get("href"))
+
+        if not normalized:
+            continue
+
+        host = (urlsplit(normalized).hostname or "").lower()
+
+        if host in {
+            "creativecommons.org",
+            "www.creativecommons.org",
+            "gnu.org",
+            "www.gnu.org",
+        }:
+            return normalized
+
+    return ""
+
+
 def _extract_license_blocks(root):
+    """Extract each individual license template separately."""
+
     licenses = []
 
     for element in root.descendants():
         if not (element.classes & LICENSE_CONTAINER_CLASSES):
+            continue
+
+        if _has_nested_license_container(element):
             continue
 
         fields = _find_class_values(
@@ -273,26 +569,26 @@ def _extract_license_blocks(root):
             LICENSE_FIELD_CLASSES,
         )
 
-        license_url = ""
-
-        # Include the container itself because the license link may
-        # carry the licensetpl_link class directly.
-        elements_to_check = [element, *element.descendants()]
-
-        for child in elements_to_check:
-            if child.tag != "a":
-                continue
-
-            candidate_url = _normalize_url(
-                child.attrs.get("href")
-            )
-
-            if candidate_url:
-                license_url = candidate_url
-                break
+        license_url = _extract_license_link(element)
 
         if not fields and not license_url:
             continue
+
+        declaration_text = ""
+        terms_text = ""
+
+        for child in element.descendants():
+            if (
+                "rlicense-declaration" in child.classes
+                and not declaration_text
+            ):
+                declaration_text = child.text
+
+            if (
+                "rlicense-desc" in child.classes
+                and not terms_text
+            ):
+                terms_text = child.text
 
         normalized = {
             "name": fields.get("license_name", ""),
@@ -301,6 +597,11 @@ def _extract_license_blocks(root):
             "attribution_required_text": fields.get(
                 "attribution_required", ""
             ),
+            "license_link_required_text": fields.get(
+                "license_link_required", ""
+            ),
+            "declaration_text": declaration_text,
+            "terms_text": terms_text,
         }
 
         if normalized not in licenses:
@@ -310,7 +611,7 @@ def _extract_license_blocks(root):
 
 
 def _extract_license_template_fields(root):
-    """Extract license fields when the wrapper class is absent."""
+    """Fallback for pages without a recognizable license wrapper."""
 
     fields = _find_class_values(
         root,
@@ -323,16 +624,19 @@ def _extract_license_template_fields(root):
     license_url = ""
 
     for element in root.descendants():
-        if element.tag != "a":
+        if "licensetpl_link" not in element.classes:
             continue
 
-        if "licensetpl_link" in element.classes:
+        if element.tag == "a":
             license_url = _normalize_url(
                 element.attrs.get("href")
             )
 
-            if license_url:
-                break
+        if not license_url:
+            license_url = _normalize_url(element.text)
+
+        if license_url:
+            break
 
     return {
         "name": fields.get("license_name", ""),
@@ -341,41 +645,88 @@ def _extract_license_template_fields(root):
         "attribution_required_text": fields.get(
             "attribution_required", ""
         ),
+        "license_link_required_text": fields.get(
+            "license_link_required", ""
+        ),
+        "declaration_text": "",
+        "terms_text": "",
     }
 
 
-def _extract_creator_links(root):
+def _extract_creator_links(root, file_information=None):
+    """Extract creator claims separately from the validity of profile URLs.
+
+    A Commons redlink is not a usable profile URL, but its visible creator
+    name remains a source observation. A link to an untrusted external host
+    is not accepted as a creator claim.
+    """
+
     creators = []
+    creator_elements = []
+    rejected_untrusted_creator = False
 
     for element in root.descendants():
-        if not (
+        if (
             "fileinfotpl_artist" in element.classes
             or "fileinfotpl_creator" in element.classes
         ):
+            creator_elements.append(element)
+
+    for field_id in (
+        "fileinfotpl_aut",
+        "fileinfotpl_artist",
+        "fileinfotpl_creator",
+    ):
+        for label_element in _find_elements_by_id(root, field_id):
+            value_element = _get_next_element_sibling(label_element)
+
+            if value_element is not None:
+                creator_elements.append(value_element)
+
+    seen_elements = set()
+
+    for element in creator_elements:
+        identity = id(element)
+
+        if identity in seen_elements:
             continue
 
-        creator_text = element.text
+        seen_elements.add(identity)
 
+        creator_text = element.text
         creator_links = []
-        contains_anchor = False
+        has_untrusted_external_link = False
 
         for child in element.descendants():
             if child.tag != "a":
                 continue
 
-            contains_anchor = True
+            raw_href = _clean_text(child.attrs.get("href"))
 
-            href = _normalize_url(child.attrs.get("href"))
+            # An anchor without an href does not invalidate its visible text.
+            if not raw_href:
+                continue
 
-            if href:
+            normalized = _normalize_url(raw_href)
+
+            if not normalized:
+                has_untrusted_external_link = True
+                continue
+
+            profile_url = _normalize_creator_profile_url(normalized)
+
+            if profile_url:
                 creator_links.append({
                     "label": child.text,
-                    "url": href,
+                    "url": profile_url,
                 })
+            elif not _is_commons_redlink_or_edit_url(normalized):
+                has_untrusted_external_link = True
 
-        # If an anchor was present but its URL was not trusted,
-        # do not promote its visible text into a creator claim.
-        if contains_anchor and not creator_links:
+        # Preserve the existing security rule: a creator element linked
+        # only to an untrusted external host is not accepted.
+        if has_untrusted_external_link and not creator_links:
+            rejected_untrusted_creator = True
             continue
 
         if creator_text:
@@ -387,6 +738,20 @@ def _extract_creator_links(root):
             if item not in creators:
                 creators.append(item)
 
+    fallback_creator = _clean_text(
+        (file_information or {}).get("creator", "")
+    )
+
+    if (
+        fallback_creator
+        and not creators
+        and not rejected_untrusted_creator
+    ):
+        creators.append({
+            "name_or_credit": fallback_creator,
+            "links": [],
+        })
+
     return creators
 
 
@@ -395,24 +760,24 @@ def _extract_media_url(root):
         if element.tag != "a":
             continue
 
-        href = element.attrs.get("href", "")
+        normalized = _normalize_url(element.attrs.get("href"))
 
-        if "upload.wikimedia.org/" not in href:
+        if not normalized:
             continue
 
-        normalized = _normalize_url(href)
-
-        if normalized:
+        if urlsplit(normalized).hostname == "upload.wikimedia.org":
             return normalized
 
     for element in root.descendants():
         if element.tag != "img":
             continue
 
-        src = element.attrs.get("src", "")
-        normalized = _normalize_url(src)
+        normalized = _normalize_url(element.attrs.get("src"))
 
-        if normalized and "upload.wikimedia.org/" in normalized:
+        if (
+            normalized
+            and urlsplit(normalized).hostname == "upload.wikimedia.org"
+        ):
             return normalized
 
     return ""
@@ -519,11 +884,7 @@ def extract_wikimedia_metadata(content_snapshot):
     )
 
     canonical_url = _get_canonical_url(parser)
-
-    file_fields = _find_class_values(
-        root,
-        FILE_FIELD_CLASSES,
-    )
+    file_fields = _extract_file_information(root)
 
     licenses = _extract_license_blocks(root)
 
@@ -533,7 +894,10 @@ def extract_wikimedia_metadata(content_snapshot):
         if fallback_license:
             licenses.append(fallback_license)
 
-    creators = _extract_creator_links(root)
+    creators = _extract_creator_links(
+        root,
+        file_information=file_fields,
+    )
 
     media_url = _extract_media_url(root)
     all_links = _extract_links(root)
