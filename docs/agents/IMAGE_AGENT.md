@@ -138,7 +138,7 @@ This helps preserve evidence provenance and detect changes or inconsistencies.
 
 The current Wikimedia metadata extraction component extracts relevant information from collected source material.
 
-**Current extractor version:** `1.0.1`
+**Current extractor version:** `1.3.0`
 
 Extracted information may include:
 
