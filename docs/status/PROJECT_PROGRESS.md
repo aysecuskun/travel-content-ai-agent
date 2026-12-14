@@ -93,7 +93,6 @@ Generated content is not automatically approved or published.
 The current content structure includes:
 
 - Story
-- Legends
 - Why Visit
 - Visitor Tips
 
@@ -397,7 +396,6 @@ Sorumlulukları:
 Mevcut içerik yapısı:
 
 - Story
-- Legends
 - Why Visit
 - Visitor Tips
 
