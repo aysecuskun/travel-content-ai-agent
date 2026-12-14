@@ -28,8 +28,7 @@ The Content Agent is responsible for:
 - Generating structured destination content.
 - Producing content sections such as:
   - Story
-  - Legends
-  - Why Visit
+    - Why Visit
   - Visitor Tips
 - Maintaining references to the research sources used.
 - Validating generated evidence quotes against source content.
@@ -104,11 +103,14 @@ The generated content contains structured sections:
 | Section | Description |
 |---|---|
 | `story` | Destination background and narrative |
-| `legends` | Relevant legends and cultural narratives |
 | `why_visit` | Reasons to visit the destination |
 | `visitor_tips` | Practical visitor information |
 
-Each required section must satisfy the configured minimum content length.
+The generation contract contains exactly three sections: `story`, `why_visit`, and `visitor_tips`.
+
+The legacy `ContentDraft.legends` database field is retained in the current model for compatibility, but it is not part of the generation contract and is saved as an empty value.
+
+Each generated section must satisfy the configured minimum content length.
 
 Generated drafts are stored with the `pending_review` status.
 
@@ -250,8 +252,7 @@ Content Agent aşağıdaki sorumluluklara sahiptir:
 - Yapılandırılmış destinasyon içerikleri oluşturmak.
 - Aşağıdaki içerik bölümlerini üretmek:
   - Story
-  - Legends
-  - Why Visit
+    - Why Visit
   - Visitor Tips
 - Kullanılan araştırma kaynaklarına ait referansları korumak.
 - Üretilen kanıt alıntılarını kaynak içerikleriyle doğrulamak.
@@ -326,11 +327,14 @@ Temel çıktı `ContentDraft` kaydıdır.
 | Bölüm | Açıklama |
 |---|---|
 | `story` | Destinasyonun geçmişi ve anlatısı |
-| `legends` | İlgili efsaneler ve kültürel anlatılar |
 | `why_visit` | Destinasyonun ziyaret edilme nedenleri |
 | `visitor_tips` | Ziyaretçilere yönelik pratik bilgiler |
 
-Zorunlu her bölüm, yapılandırılmış minimum içerik uzunluğunu karşılamalıdır.
+Güncel üretim sözleşmesi tam olarak üç bölüm içerir: `story`, `why_visit` ve `visitor_tips`.
+
+Eski `ContentDraft.legends` veritabanı alanı mevcut modelde geriye dönük uyumluluk için tutulmaktadır; üretim sözleşmesinin parçası değildir ve boş değerle kaydedilir.
+
+Üretilen her bölüm, yapılandırılmış minimum içerik uzunluğunu karşılamalıdır.
 
 Oluşturulan taslaklar `pending_review` durumuyla kaydedilir.
 
