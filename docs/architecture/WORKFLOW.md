@@ -112,7 +112,6 @@ The Content Agent uses evaluated research material to generate structured destin
 The current content structure includes:
 
 - Story
-- Legends
 - Why Visit
 - Visitor Tips
 
@@ -630,7 +629,6 @@ Content Agent, değerlendirilmiş araştırma materyallerini kullanarak yapılan
 Mevcut içerik yapısı şu bölümlerden oluşur:
 
 - Story
-- Legends
 - Why Visit
 - Visitor Tips
 

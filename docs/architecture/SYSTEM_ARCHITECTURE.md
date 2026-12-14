@@ -202,7 +202,6 @@ Responsibilities:
 The current content structure includes:
 
 - Story
-- Legends
 - Why Visit
 - Visitor Tips
 
@@ -795,7 +794,6 @@ Sorumlulukları:
 Mevcut içerik yapısı şu bölümlerden oluşur:
 
 - Story
-- Legends
 - Why Visit
 - Visitor Tips
 
